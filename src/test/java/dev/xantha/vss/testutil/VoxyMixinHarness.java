@@ -52,6 +52,7 @@ public final class VoxyMixinHarness extends MixinServiceAbstract implements ICla
                     .getDeclaredConstructor();
             constructor.setAccessible(true);
             transformer = (IMixinTransformer) constructor.newInstance();
+            com.llamalad7.mixinextras.MixinExtrasBootstrap.init();
         }
         byte[] bytes = classes.get(name.replace('.', '/') + ".class");
         if (bytes == null) try (InputStream input = getResourceAsStream(name.replace('.', '/') + ".class")) {

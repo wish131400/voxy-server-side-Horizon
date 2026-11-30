@@ -24,6 +24,8 @@
   "client": [
     "client.WorldWeaverPredictionRegistryMixin",
     "client.PredictionStructureTerrainMixin",
+    "client.CappedProcessorPredictionSeedMixin",
+    "client.RoadWeaverPredictionRoadQueryMixin",
     "client.SodiumLegacyOptionsMixin",
     "client.LegacyPredictionThreadOptionsMixin",
     "client.SodiumPredictionThreadOptionsMixin",

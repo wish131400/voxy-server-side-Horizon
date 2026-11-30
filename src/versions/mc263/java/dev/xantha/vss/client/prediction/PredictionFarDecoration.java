@@ -296,6 +296,7 @@ final class PredictionFarDecoration {
             long seed=mix(0x4652415254454d50L+variant);
             var soils=new LinkedHashSet<GroundCondition>();
             var level=new FeatureStampLevel(seed,context.decorationAccess(),Blocks.GRASS_BLOCK.defaultBlockState()) {
+                @Override public net.minecraft.resources.Identifier predictionDimension() { return context.profile().dimension(); }
                 @Override public ClientTerrainSampler predictionContext() { return context; }
                 @Override public net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> getBiome(BlockPos pos) {
                     return context.noiseBiome(net.minecraft.core.QuartPos.fromBlock(pos.getX()),

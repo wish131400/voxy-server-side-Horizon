@@ -26,6 +26,9 @@ allprojects {
         dependencies.add('testRuntimeOnly', nestedClasspath)
     }
     tasks.withType(Test).configureEach {
+        if (providers.gradleProperty('vssRoadweaverJar').isPresent()) {
+            systemProperty 'vss.roadweaverJar', providers.gradleProperty('vssRoadweaverJar').get()
+        }
         ['Trinkets', 'Accessories', 'FtbChunks', 'FtbChunksNamed', 'FtbEssentials', 'NbtTreeRuntime', 'Byepregen',
          'Create', 'C2me', 'OptionalCompatManifest'].each { input ->
             def property = providers.gradleProperty('vss' + input + (input == 'OptionalCompatManifest' ? '' : 'Jar'))

@@ -23,6 +23,8 @@ final class PredictionDecorationLevel extends FeatureStampLevel {
     private static final int HEIGHT_QUERY_CACHE_SIZE = 256;
     private static final int BIOME_QUERY_CACHE_SIZE = 1 << 15;
     private final ClientTerrainSampler terrain;
+
+    @Override public net.minecraft.resources.Identifier predictionDimension() { return terrain.profile().dimension(); }
     private final ClientTerrainSampler context;
     private PredictionStructureTemplates templateManager;
 
