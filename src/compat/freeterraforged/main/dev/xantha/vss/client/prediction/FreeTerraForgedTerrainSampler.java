@@ -19,6 +19,25 @@ final class FreeTerraForgedTerrainSampler extends ClientTerrainSampler implement
     private final MethodHandle cellLookup;
     private final FreeTerraForgedWater water;
     private final FreeTerraForgedSurfaceRules previewRules;
+    private final java.util.concurrent.atomic.LongAdder storageReads = new java.util.concurrent.atomic.LongAdder();
+    private final java.util.concurrent.atomic.LongAdder storageNanos = new java.util.concurrent.atomic.LongAdder();
+    private final java.util.concurrent.atomic.LongAdder surfaceRuleNanos = new java.util.concurrent.atomic.LongAdder();
+
+    @Override java.util.Map<String, ?> samplingPerformance() {
+        return java.util.Map.of("ftf", java.util.Map.of(
+                "filteredStorage", java.util.Map.of("requests", storageReads.sum(), "nanos", storageNanos.sum()),
+                "columnSurfaceRuleNanos", surfaceRuleNanos.sum()));
+    }
+
+    private Object readTile(int chunkX, int chunkZ) throws Throwable {
+        if (!PredictionPerformanceMonitor.active()) return (Object) provide.invokeExact(cache, chunkX, chunkZ);
+        long started = System.nanoTime();
+        try { return (Object) provide.invokeExact(cache, chunkX, chunkZ); }
+        finally {
+            storageReads.increment();
+            storageNanos.add(System.nanoTime() - started);
+        }
+    }
 
     FreeTerraForgedTerrainSampler(DimensionProfile profile, NoiseBasedChunkGenerator generator,
             RandomState randomState, LevelHeightAccessor heights,
@@ -51,7 +70,7 @@ final class FreeTerraForgedTerrainSampler extends ClientTerrainSampler implement
         try {
             // Use the mod's cache ownership/expiry. Holding its pooled tiles in
             // another cache would let eviction recycle cells still in use.
-            Object tile = (Object) provide.invokeExact(cache, blockX >> 4, blockZ >> 4);
+            Object tile = readTile(blockX >> 4, blockZ >> 4);
             if (tile == null) throw new IllegalStateException("FreeTerraForged returned no terrain tile");
             return tile;
         } catch (RuntimeException | Error failure) {
@@ -110,7 +129,9 @@ final class FreeTerraForgedTerrainSampler extends ClientTerrainSampler implement
             } catch (RuntimeException | Error failure) { throw failure; }
             catch (Throwable failure) { throw new IllegalStateException("FreeTerraForged surface water sampling failed", failure); }
         }
-        return super.resolveSurface(sample, x, z, terrain);
+        long started = System.nanoTime();
+        try { return super.resolveSurface(sample, x, z, terrain); }
+        finally { surfaceRuleNanos.add(System.nanoTime() - started); }
     }
 
     @Override public void close() {
