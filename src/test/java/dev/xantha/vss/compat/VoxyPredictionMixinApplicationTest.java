@@ -63,8 +63,9 @@ class VoxyPredictionMixinApplicationTest {
         var config = """
             {"required":true,"minVersion":"0.8","package":"dev.xantha.vss.mixin",
              "plugin":"dev.xantha.vss.mixin.voxy.VoxyPredictionPlugin",
-             "compatibilityLevel":"JAVA_21","client":["voxy.PredictionVoxyMeshSourceMixin",
+             "compatibilityLevel":"JAVA_17","client":["voxy.PredictionVoxyMeshSourceMixin",
              "voxy.PredictionVoxyNeighborSourceMixin","voxy.PredictionVoxyWorldEventMixin","voxy.PredictionVoxyDetailMixin","voxy.PredictionVoxyTraversalShaderMixin",
+             "voxy.PredictionVoxyNodeCommitMixin",
              "voxy.StrictVoxyMeshWorkMixin","voxy.StrictVoxyVisibilityMixin","voxy.StrictVoxyUploadMixin",
              "voxy.StrictVoxyBatchMixin","voxy.StrictVoxyMeshMixin","voxy.VoxyRenderDistanceMixin",
              "voxy.VoxyTraversalCapacityMixin","voxy.VoxyTraversalQueueShaderMixin"],"injectors":{"defaultRequire":1}}
@@ -128,12 +129,16 @@ class VoxyPredictionMixinApplicationTest {
                     assertTrue(node.methods.stream().flatMap(m->java.util.stream.StreamSupport.stream(m.instructions.spliterator(),false))
                         .anyMatch(i->i instanceof MethodInsnNode c && c.owner.equals("dev/xantha/vss/compat/VoxyFluidSurface") && c.name.equals(helper)),helper);
             }
+
             if(name.equals("../hierachical/NodeManager")) {
+                assertTrue(dev.xantha.vss.mixin.voxy.VoxyPredictionPlugin.supportsNodeCommit(harness::getClassNode));
+                assertTrue(node.interfaces.contains("dev/xantha/vss/compat/VoxyPredictionBridge$NodeCommit"));
+
                 var store=node.fields.stream().filter(f->f.name.equals("nodeData")).findFirst().orElseThrow();
                 var storeNode=harness.getClassNode(org.objectweb.asm.Type.getType(store.desc).getClassName());
                 assertTrue(storeNode.methods.stream().anyMatch(m->m.name.equals("getNodeChildExistence") && m.desc.equals("(I)B")));
                 assertTrue(node.fields.stream().anyMatch(f->f.name.equals("topLevelNodes")),"Native empty-root exception must remain available");
-                for(String bridge:java.util.List.of("requestDetail","allowSubdivision","writeSubdivisionState","resumeSubdivision","forgetSubdivision"))
+                for(String bridge:java.util.List.of("requestDetail","allowSubdivision","writeSubdivisionState","resumeSubdivision","forgetSubdivision","commitMesh"))
                     assertTrue(node.methods.stream().flatMap(m->java.util.stream.StreamSupport.stream(m.instructions.spliterator(),false))
                             .anyMatch(i->i instanceof MethodInsnNode c && c.owner.equals("dev/xantha/vss/compat/VoxyPredictionBridge") && c.name.equals(bridge)),bridge);
             }

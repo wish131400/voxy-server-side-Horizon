@@ -134,6 +134,31 @@ class PredictionVoxelCacheTest {
         }
     }
 
+    @Test void voxelCheckpointsSkipSmallSurfaceSlicesAndKeepTheFinishedTile() throws Exception {
+        var initial = tile(key, 64, false);
+        var complete = initial.samples()[0];
+        var progress = new ClientColumnSample[66 * 66];
+        Arrays.fill(progress, PredictionSurfaceRefinement.basic(complete));
+        initial.data().surfaceRefinement = progress.clone();
+        try (var disk = new PredictionDiskCache(directory, 77); var lease = disk.lease(diskKey())) {
+            assertTrue(disk.writeVoxelsLater(lease, initial, 3, identity).get(5, TimeUnit.SECONDS));
+
+            var nextSlice = tile(key, 64, false);
+            progress[0] = complete;
+            nextSlice.data().surfaceRefinement = progress.clone();
+            assertFalse(disk.writeVoxelsLater(lease, nextSlice, 3, identity).join());
+
+            var checkpoint = tile(key, 64, false);
+            Arrays.fill(progress, 0, 140, complete);
+            checkpoint.data().surfaceRefinement = progress.clone();
+            assertTrue(disk.writeVoxelsLater(lease, checkpoint, 3, identity).get(5, TimeUnit.SECONDS));
+
+            assertTrue(disk.writeVoxelsLater(lease, tile(key, 64, false), 3, identity).get(5, TimeUnit.SECONDS));
+            var restored = disk.readVoxels(lease, key, 3, identity).restore(2, false);
+            assertFalse(PredictionSurfaceRefinement.pending(restored));
+        }
+    }
+
     @Test void stagedVoxelsRestoreHaloProgressAndRejectLateLowerQualityWrites() throws Exception {
         var original=tile(key,8,false);
         var progress=new ClientColumnSample[100];
@@ -152,6 +177,42 @@ class PredictionVoxelCacheTest {
             regressed.data().surfaceRefinement[0]=progress[1];
             assertFalse(disk.writeVoxelsLater(lease,regressed,3,identity).get(5,TimeUnit.SECONDS));
         }
+    }
+
+    @Test void warmRestoreKeepsTerrainFromAProvisionalDecorationTile() throws Exception {
+        var original = tile(key,8,true);
+        var voxels = original.data().voxyTile;
+        original.data().voxyTile = new PredictionVoxySource.Tile(key,voxels.baseX(),voxels.baseZ(),voxels.span(),
+                voxels.axis(),voxels.step(),voxels.columns(),voxels.features(),voxels.terrainBytes(),true,1,null,true);
+        var window = new PredictionDecorationRange(true,8192,0,0);
+        var saved = PredictionVoxelCache.persistable(original,window);
+        try (var disk = new PredictionDiskCache(directory,77); var lease = disk.lease(diskKey())) {
+            assertTrue(disk.writeVoxelsLater(lease,saved,3,identity).get(5,TimeUnit.SECONDS));
+        }
+        assertNull(original.data().cacheContentIdentity);
+        assertEquals(2,original.data().voxyTile.features().size());
+        try (var disk = new PredictionDiskCache(directory,77); var lease = disk.lease(diskKey())) {
+            var restored = disk.readVoxels(lease,key,3,identity).restore(2,false);
+            assertArrayEquals(voxels.columns(),restored.data().voxyTile.columns());
+            assertArrayEquals(original.heights(),restored.heights());
+            assertArrayEquals(original.groundHeights(),restored.groundHeights());
+            assertEquals(List.of(voxels.features().get(0)),restored.data().voxyTile.features());
+            assertFalse(restored.data().voxyTile.surfaceComplete());
+            assertFalse(PredictionSurfaceRefinement.pending(restored));
+        }
+    }
+
+    @Test void sameAxisRestorePrefersFinishedTerrainOverCompletedDecoration() {
+        var resident = tile(key,8,true);
+        resident.data().surfaceRefinement = new ClientColumnSample[100];
+        Arrays.fill(resident.data().surfaceRefinement,PredictionSurfaceRefinement.basic(resident.samples()[0]));
+        var complete = tile(key,8,false);
+        var cached = PredictionVoxelCache.Data.snapshot(complete);
+        assertTrue(PredictionVoxelCache.improves(cached,resident));
+        assertFalse(PredictionVoxelCache.improves(PredictionVoxelCache.Data.snapshot(resident),complete));
+        var restored = cached.restore(2,false,resident);
+        assertFalse(PredictionSurfaceRefinement.pending(restored));
+        assertTrue(restored.data().voxyTile.surfaceComplete());
     }
 
     @Test void completedCroppedGridOutranksNearlyCompleteHaloAtTheSameResolution() throws Exception {

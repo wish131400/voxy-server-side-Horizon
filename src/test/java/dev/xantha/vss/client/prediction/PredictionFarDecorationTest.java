@@ -158,13 +158,49 @@ class PredictionFarDecorationTest {
             assertEquals(keys.get(1),queue.peekFirst(),"Uncovered far terrain gets templates before a nearer tile fills slow fallback");
             var priority=PredictionTileManager.class.getDeclaredMethod("workPriority",PredictionTileManager.PredictionTileKey.class,boolean.class);priority.setAccessible(true);
             assertTrue((int)priority.invoke(manager,keys.get(1),true)<(int)priority.invoke(manager,keys.get(0),true));
-            var reserve=PredictionTileManager.class.getDeclaredMethod("tryReserveBuildSlots",boolean.class,boolean.class);reserve.setAccessible(true);
-            for(int i=0;i<3;i++) {var slot=(AutoCloseable)reserve.invoke(manager,true,true);assertNotNull(slot);held.add(slot);}
-            assertNull(reserve.invoke(manager,true,true),"Fallback cannot occupy all surface workers");
-            var coverage=(AutoCloseable)reserve.invoke(manager,true,false);assertNotNull(coverage);held.add(coverage);
+            var reserve=PredictionTileManager.class.getDeclaredMethod("tryReserveBuildSlots",PredictionTileManager.PredictionTileKey.class,boolean.class,boolean.class);reserve.setAccessible(true);
+            int surfaceLimit = PredictionWorkOrder.surfaceBuildLimit(4, PredictionWorkOrder.refinementWorkers(
+                    Runtime.getRuntime().availableProcessors(), config.predictionRefinementWorkers));
+            int completionLimit = Math.max(1, surfaceLimit - 1);
+            for (int i = 0; i < completionLimit; i++) {
+                var slot = (AutoCloseable) reserve.invoke(manager, keys.get(0), true, true);
+                assertNotNull(slot);
+                held.add(slot);
+            }
+            assertNull(reserve.invoke(manager, keys.get(0), true, true));
+            if (surfaceLimit > 1) {
+                var coverage = (AutoCloseable) reserve.invoke(manager, keys.get(1), true, false);
+                assertNotNull(coverage, "Fallback leaves a slot for previews");
+                held.add(coverage);
+            }
             for(var slot:held) {slot.close();slot.close();}held.clear();
             assertEquals(0,((java.util.concurrent.atomic.AtomicInteger)field("activeFarCompletions").get(manager)).get());
             assertEquals(0,((java.util.concurrent.atomic.AtomicInteger)field("activeSurfaceBuilds").get(manager)).get());
+            var near = new PredictionTileManager.PredictionTileKey(Level.OVERWORLD, 0, 0, 0);
+            ((Set<PredictionTileManager.PredictionTileKey>) field("voxyDetailTargets").get(manager)).add(near);
+            var detailWork = (ArrayDeque<PredictionTileManager.PredictionTileKey>) field("voxyDetailWork").get(manager);
+            detailWork.add(near);
+
+            var preview = (AutoCloseable) reserve.invoke(manager, keys.get(1), true, false);
+            assertNotNull(preview);
+            held.add(preview);
+            assertEquals(1, manager.demandSnapshot().get("farPreviewActive"));
+            assertNull(reserve.invoke(manager, keys.get(1), true, false));
+
+            var nearTerrain = (AutoCloseable) reserve.invoke(manager, near, false, false);
+            assertNotNull(nearTerrain);
+            held.add(nearTerrain);
+            nearTerrain.close();
+            detailWork.clear();
+            if (surfaceLimit > 1) {
+                var second = (AutoCloseable) reserve.invoke(manager, keys.get(1), true, false);
+                assertNotNull(second, "Far previews resume normal concurrency after nearby work clears");
+                held.add(second);
+                second.close();
+            }
+            preview.close();
+            preview.close();
+            assertEquals(0, manager.demandSnapshot().get("farPreviewActive"));
         } finally {for(var slot:held)slot.close();config.predictionFarDecorations=enabled;config.predictionExactDistanceBlocks=radius;config.predictionRefinementWorkers=workers;}
     }
 

@@ -20,6 +20,8 @@ class FreeTerraForgedDecorationTransformerTest {
                 var node = new ClassNode();
                 try (var in = jar.getInputStream(entry)) { new ClassReader(in).accept(node, 0); }
                 int replaced = FreeTerraForgedDecorationTransformer.instrument(node);
+                if (node.name.equals("etcodehome/freeterraforged/world/worldgen/feature/ScreeFeature"))
+                    assertEquals(1, replaced, "FTF scree must read the prediction world's RandomState");
                 if (replaced == 0) continue;
                 classes++; changes += replaced;
                 assertEquals(1, replaced, node.name);

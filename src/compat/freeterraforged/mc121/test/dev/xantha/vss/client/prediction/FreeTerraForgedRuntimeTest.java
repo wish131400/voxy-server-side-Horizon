@@ -101,6 +101,9 @@ final class FreeTerraForgedRuntimeTest {
                 });
                 FreeTerraForgedRuntime.initialize(generator, epoch, proxy);
                 assertNotNull(binding[0], "released compiler must build an executable runtime binding");
+                var surface = FreeTerraForgedSurfaceStage.create(generator);
+                assertNotNull(surface, "the released epoch must expose its compiled surface settings and rules");
+                assertNotNull(surface.rules());
                 if (metadata.has("biome_replacement")) assertTrue(generator.getBiomeSource().possibleBiomes().stream().anyMatch(b -> b.is(Biomes.DESERT)),
                         "runtime must execute the server's plains-to-desert replacement");
                 Object context = api.context.invoke(proxy);

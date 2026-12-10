@@ -78,6 +78,35 @@ final class PredictionVoxelCache {
                 && a.boxes().equals(b.boxes());
     }
 
+    static PredictionTile persistable(PredictionTile tile, PredictionDecorationRange window) {
+        var data = tile.data();
+        var voxels = data.voxyTile;
+        if (!voxels.approximateDecorations() && (!(voxels.surfaceComplete() || voxels.hasVegetation())
+                || window.contains(voxels.baseX(), voxels.baseZ(), voxels.span()))) return tile;
+
+        // Structure hints belong to the terrain snapshot. Vegetation at the window edge
+        // and the far approximation only describe this session's display.
+        var structures = new PredictionVoxyBoxes.Builder();
+        structures.addRange(voxels.features(), 0, voxels.cityFeatures());
+        var terrain = new PredictionVoxySource.Tile(voxels.key(), voxels.baseX(), voxels.baseZ(),
+                voxels.span(), voxels.axis(), voxels.step(), voxels.columns(), structures.build(),
+                voxels.terrainBytes(), false, voxels.cityFeatures());
+        // Keep the terrain-only digest separate from the live decorated tile's identity.
+        var payload = PredictionVoxelData.forVoxy(terrain);
+        payload.surfaceRefinement = data.surfaceRefinement;
+        payload.retainedSampleObjects = data.retainedSampleObjects;
+        payload.retainedVolumeBytes = data.retainedVolumeBytes;
+        return new PredictionTile(tile.key(), tile.heights(), tile.groundHeights(), tile.samples(),
+                payload, tile.depthBound(), tile.generatedAtNanos(), tile.revision(), tile.cellAxis(),
+                tile.spacingBlocks(), tile.scopeOnly());
+    }
+
+    static boolean improves(Data saved, PredictionTile resident) {
+        if (resident == null) return true;
+        if (saved.voxels().axis() != resident.cellAxis()) return saved.voxels().axis() > resident.cellAxis();
+        return quality(saved) > quality(resident);
+    }
+
     record Data(PredictionVoxySource.Tile voxels, int[] heights, int[] groundHeights,
                 ClientColumnSample[] samples, PredictionDepthBound bounds, byte[] cacheIdentity,
                 ClientColumnSample[] refinement) {
@@ -124,7 +153,8 @@ final class PredictionVoxelCache {
         // Finished publications release their halo. Compare them as a complete full grid,
         // otherwise a nearly finished saved halo could outrank the cropped final samples.
         if (!PredictionSurfaceRefinement.pending(progress)) complete=(tile.axis()+2)*(tile.axis()+2);
-        return tile.axis() * (66*66+1)*2 + complete*2 + (tile.surfaceComplete() ? 1 : 0);
+        return tile.axis() * PredictionSurfaceRefinement.QUALITY_STRIDE * 2 + complete * 2
+                + (tile.surfaceComplete() && !tile.approximateDecorations() ? 1 : 0);
     }
 
     static void write(DataOutputStream out, Data data, int settings, byte[] identity, byte[] catalog,

@@ -41,6 +41,9 @@ final class PredictionBackendSelection {
         var execution = generator == null ? null : PredictionExecutionPlan.resolve(generator, registries);
         if (execution != null && (execution.javaSurface() || generator.has("vss_original_stages")))
             identity = "staged-worldgen-r3:" + WorldgenJson.cacheSha256(generator) + ':' + WorldgenJson.sha256(registries);
+        // Keep cached previews produced before the FTF column pass out of the new surface path.
+        if (generator != null && generator.has("vss_freeterraforged_runtime"))
+            identity = "ftf-runtime-surface-r1:" + identity;
         if (!dev.xantha.vss.api.worldgen.DensityFunctionReplacements.empty())
             identity = "density-replacements-r1:" + dev.xantha.vss.api.worldgen.DensityFunctionReplacements.identity() + ':' + identity;
         sampler.bindPredictionBackend("kind=" + (explicitOverride ? "BACKEND_OVERRIDE,snapshotKind=" + plan.kind() : plan.kind())
