@@ -36,6 +36,7 @@ tasks.register('moduleRegressionTest', Test) {
     include '**/PredictionLoadingReadSetTest.class'
     include '**/PredictionCoarsePlanHandoffTest.class', '**/PredictionTeleportLoadingTest.class'
     include '**/PredictionDemandLifecycleTest.class', '**/PredictionViewRefinementTest.class'
+    include '**/PredictionDimensionLifecycleTest.class'
     include '**/PredictionTileStatesTest.class'
     include '**/PredictionFarDecorationTest.class', '**/PredictionFarDecorationNativeTest.class', '**/PredictionFarPlacementCountTest.class'
     // These fixtures configure static loader / Minecraft registries. Isolate test classes,
