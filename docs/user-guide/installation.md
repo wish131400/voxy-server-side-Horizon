@@ -14,7 +14,7 @@
 
 ## 选择安装包
 
-从 `lib/` 选择与 Minecraft 目标对应的标准 JAR，例如 `vss-0.3.7-fabric-1.21.1.jar`。合包 `vss-0.3.7.zip` 仅包含本仓库的 Fabric 版本，按游戏版本分目录；外部 Voxy、Sodium、Iris 和 Fabric API 需按 [依赖矩阵](../compatibility/README.md)另行安装。
+从 `lib/` 选择与 Minecraft 目标对应的标准 JAR，例如 `vss-0.3.8-fabric-1.21.1.jar`。合包 `vss-0.3.8.zip` 仅包含本仓库的 Fabric 版本，按游戏版本分目录；外部 Voxy、Sodium、Iris 和 Fabric API 需按 [依赖矩阵](../compatibility/README.md)另行安装。
 
 1.20.1 的 VSS 服务端使用 Java 17，部分社区 Voxy 客户端要求 Java 21；以依赖矩阵中的具体组合为准。1.21.1 / 1.21.11 使用 Java 21，26.x 使用 Java 25。
 
