@@ -4,6 +4,9 @@
 
 | 记录 | 内容 |
 | --- | --- |
+| [UltraTerraForged 缓存锁修复（2026-11-06）](ultraterraforged-cache-unlock-20261106.md) | 锁外执行批次、原待完成条目保留，以及两个实际发布版本的针对性检查 |
+| [UltraTerraForged 表面与预测线程修复（2026-11-06）](ultraterraforged-surface-20261106.md) | 实际区块规则、任务释放、线程批次与完整滤波对照 |
+| [UltraTerraForged 多版本兼容（2026-11-05）](ultraterraforged-20261105.md) | 五个实际 UTF 发布包、八目标聚焦回归、旧 FTF/RTF 回归及验证边界 |
 | [26.3 装饰候选排除（2026-11-02）](performance/decoration-pruning-20261102.md) | 保守群系范围、环境查询前排除、最终库完整路径收益与地下计算边界 |
 | [26.x 树木、GPU 选择与材质查询修复（2026-11-02）](performance/modern-generation-repair-20261102.md) | 树木环境准入、完整区域 GPU 复核、精确材质专门化，以及未追平 1.21.1 的完整路径结果 |
 | [水平气候复用正式接入（2026-11-02）](performance/climate-sharing-implementation-20261102.md) | 八个 Fabric 目标的精确水平缓存、跨语言共享、逐版气候核对照与验证边界 |

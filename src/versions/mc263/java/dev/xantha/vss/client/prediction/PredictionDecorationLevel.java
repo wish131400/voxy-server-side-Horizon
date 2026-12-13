@@ -511,6 +511,7 @@ final class PredictionDecorationLevel extends FeatureStampLevel {
         }
         if (slot < 0) slot = home;
         Holder<Biome> biome = terrain.noiseBiome(x, y, z);
+        if (biome == null && context != terrain) biome = context.noiseBiome(x, y, z);
         if (biomeValues[slot] == null) biomeEntries++;
         biomeXs[slot] = x; biomeYs[slot] = y; biomeZs[slot] = z; biomeValues[slot] = biome;
         return biome;

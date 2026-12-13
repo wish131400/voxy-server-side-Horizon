@@ -297,7 +297,7 @@ public class ClientTerrainSampler implements AutoCloseable {
     }
 
     /** Same snapshot holders and palette order as persisted/native biome identities. */
-    final Holder<Biome> cacheBiomeHolder(int index) {
+    Holder<Biome> cacheBiomeHolder(int index) {
         var context = decorationContext();
         if (context != this) return context.cacheBiomeHolder(index);
         var holders = cachedBiomeHolders;
@@ -377,6 +377,8 @@ public class ClientTerrainSampler implements AutoCloseable {
 
     /** Ceiling worlds need occupancy throughout the column, not an exterior heightfield. */
     boolean stagedSurface() { return false; }
+    void reuseSurfaceGrid(int baseX, int baseZ, int step, int grid, ClientColumnSample[] samples,
+                          java.util.function.BooleanSupplier current) { }
     boolean preferChunkSurfaceGrid(int step) { return false; }
     /** Display templates are independent of the full-volume surface implementation. */
     boolean supportsFarDecorations() { return false; }
@@ -767,6 +769,11 @@ public class ClientTerrainSampler implements AutoCloseable {
                 PredictionMaterialPalette.dirtIndex(), PredictionMaterialPalette.stoneIndex(),
                 ClientColumnSample.NO_SPAN, ClientColumnSample.NO_SPAN,
                 ClientColumnSample.NO_SPAN, ClientColumnSample.NO_SPAN);
+    }
+
+    boolean snowAt(int index, net.minecraft.core.BlockPos pos) {
+        var holder = cacheBiomeHolder(index);
+        return holder != null && holder.value().getPrecipitationAt(pos, seaLevel()) == Biome.Precipitation.SNOW;
     }
 
     public int seaLevel() {

@@ -6,6 +6,8 @@
 
 FreeTerraForged / ReTerraForged 的 Minecraft 1.21.1 Fabric 兼容范围与新旧生成路径见[专项说明](freeterraforged.md)。
 
+UltraTerraForged 1.0.3 的对应版本、原生滤波路径与扩展接口见[专项说明](ultraterraforged.md)。
+
 每个 Minecraft 版本单独构建、单独验证，使用对应的 JAR。以下是接口检查和客户端启动使用的依赖组合；版本号相同但 Minecraft 目标不同的文件仍需按对应目标选择。
 
 | Minecraft | Java | Fabric API | Voxy | Sodium | Iris |
