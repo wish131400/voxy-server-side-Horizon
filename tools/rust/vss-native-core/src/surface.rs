@@ -751,9 +751,7 @@ impl Surface {
         self.summary_materials(t,x,z,floor,water,name,biome,colors,Steepness::Known(false),None)
     }
     pub(crate) fn display_materials(&self,t:&Terrain,x:i32,z:i32,floor:i32,water:i32,name:&str,biome:&Biome,colors:&ClimateColors,steep:impl FnOnce()->bool,workspace:&mut Option<Scratch>)->[StateId;3] {
-        // Old cache markers can depend on traversal order. Preserve their
-        // original eager neighbour queries; modern pointwise graphs do not.
-        if !t.graph.is_modern() || t.graph.has_stateful_queries() {
+        if !t.graph.can_defer_display_slope() {
             return self.summary_materials(t,x,z,floor,water,name,biome,colors,
                 Steepness::Known(steep()),Some(workspace));
         }

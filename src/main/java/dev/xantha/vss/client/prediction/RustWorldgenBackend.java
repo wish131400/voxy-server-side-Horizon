@@ -153,6 +153,7 @@ public final class RustWorldgenBackend {
      * biome index per position into describe(world).biome_names (also in describeCompact).
      * No BiomeManager zoom or height clamp; existing ten-int surface records are unchanged.
      * Older libraries may omit both the palette and this entry point. */
+    public static native int biomeAtQuart(long world, int x, int y, int z);
     public static native int biomeIndices(long world, ByteBuffer quartXyz, ByteBuffer output, int count);
     /** Conservative whole-column biome union for an inclusive quart XZ rectangle.
      * Writes native biome indices; -1 means unknown and keeps normal placement. */

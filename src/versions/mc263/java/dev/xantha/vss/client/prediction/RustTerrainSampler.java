@@ -38,6 +38,7 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
     // JNI rows use the noise generator's bounds, which may differ from the dimension.
     private final int nativeMinY, nativeHeight;
     private final boolean terrablenderRouting;
+    private final boolean regionalDisplay;
     private final boolean signedSqrt;
     private final BlockState[] states;
     private final int[] blocks;
@@ -173,6 +174,7 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
         // The native reports whether it actually replayed the TerraBlender
         // region routing; older native libraries silently ignore the section,
         // so the backend must not trust their surface materials.
+        this.regionalDisplay = described.has("regional_display") && described.get("regional_display").getAsBoolean();
         this.terrablenderRouting = described.has("terrablender_routing")
                 && described.get("terrablender_routing").getAsBoolean();
         var table = described.getAsJsonArray(canonical == null ? "states" : "state_sources");
@@ -264,7 +266,14 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
             int i=missing[n];int[] row=rows[i]=new int[10];
             for(int j=0;j<10;j++)row[j]=output.getInt((n*10+j)*4);
             applyJavaSurface(row, x+i/side, z+i%side);
-            rememberPoint((long)(x+i/side)<<32|(z+i%side)&0xffffffffL,row);
+            if (javaSurface) rememberPoint((long)(x+i/side)<<32|(z+i%side)&0xffffffffL,row);
+        }
+        // Java surface rules may read earlier columns. Publish pure native rows in one lock.
+        if (!javaSurface) synchronized (points) {
+            for (int n = 0; n < pending; n++) {
+                int i = missing[n];
+                rememberPointLocked((long)(x+i/side)<<32|(z+i%side)&0xffffffffL, rows[i]);
+            }
         }
         return rows;
     }
@@ -283,6 +292,13 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
         }
         return rows;
     }
+    // A small working set keeps neighbouring 8x8 patches in the same native chunk jobs.
+    int displayRegionSize(int size) {
+        return independentDisplayPoints() ? Math.min(size, 32) : size;
+    }
+    boolean independentDisplayPoints() {
+        return regionalDisplay && !terrablenderRouting && nativeDecorationCompatible();
+    }
     boolean nativeDecorationCompatible() { return !javaSurface && !javaBiomes; }
 
     private void applyJavaSurface(int[] row, int x, int z) { applyJavaSurface(row,x,z,true); }
@@ -293,6 +309,12 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
             row[3] |= ClientColumnSample.FLAG_SURFACE_PENDING;
             if ((row[3] & ClientColumnSample.FLAG_NO_SURFACE) == 0 && row[2] == 0) {
                 int block = context.previewGroundBlock(x, row[0], z);
+                if (block == ClientColumnSample.NO_BLOCK) {
+                    // nativeGenerator projects Java surface rules to default stone.
+                    // Only replace that placeholder, never a resolved custom material.
+                    if (blocks[row[4]] != PredictionMaterialPalette.stoneIndex()) return;
+                    block = PredictionMaterialPalette.grassBlockIndex();
+                }
                 Integer state = stateIds.get(net.minecraft.core.registries.BuiltInRegistries.BLOCK.byId(block).defaultBlockState());
                 if (state != null) row[4] = state;
             }
@@ -440,11 +462,24 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
             timers.biomeReused.add(count - unique);
         }
     }
+    private volatile boolean legacyQuart;
     @Override net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> noiseBiome(int x, int y, int z) {
         handle();
         if (javaBiomes || nativeBiomeMapping == null || legacyBiomeIndices) {
             biomeJavaFallbacks.increment();
             return context.noiseBiome(x, y, z);
+        }
+        if (!legacyQuart) {
+            try {
+                int index = timers.biomeAtQuart(handle(), x, y, z);
+                if (index < 0 || index >= nativeBiomeMapping.length) throw new IllegalStateException("Invalid native biome index");
+                biomeNativeBatches.increment();
+                biomeNativePoints.increment();
+                var value = context.cacheBiomeHolder(nativeBiomeMapping[index]);
+                if (value != null) return value;
+                biomeJavaFallbacks.increment();
+                return context.noiseBiome(x, y, z);
+            } catch (UnsatisfiedLinkError oldLibrary) { legacyQuart = true; }
         }
         int[] query = surfaceBiomePositions.get(), result = surfaceBiomes.get();
         query[0] = x; query[1] = y; query[2] = z;
@@ -603,12 +638,15 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
         return data;
     }
     private void rememberPoint(long key,int[] data) {
-        synchronized(points) {
-            // An in-flight raw page must not downgrade a concurrently completed record.
-            int[] old=points.get(key);
-            if(old==null || old.length<=data.length)points.putAndMoveToLast(key,data);
-            while(points.size()>65536)points.removeFirst();
-        }
+        synchronized (points) { rememberPointLocked(key, data); }
+    }
+    private void rememberPointLocked(long key, int[] data) {
+        // An in-flight raw page must not downgrade a concurrently completed record.
+        int[] old=points.get(key);
+        if(old==null || old.length<=data.length)points.putAndMoveToLast(key,data);
+        // Retain a 258x258 grid plus decoration neighbors without growing the
+        // 131072-slot table (0.75 load factor, one transient insert before eviction).
+        while(points.size()>98303)points.removeFirst();
     }
     ClientColumnSample[] sampleGrid(int x,int z,int spacing,int axis) {
         return sampleGrid(x, z, spacing, axis, axis, new ClientColumnSample[axis * axis], false, false, false);
@@ -715,7 +753,9 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
     private boolean sampleDisplayCpu(int x,int z,int step,int width,int height,
                                      ClientColumnSample[] samples,int offset,int stride,
                                      java.util.function.BooleanSupplier current) {
-        for(int dz=0;dz<height;dz+=8)for(int dx=0;dx<width;dx+=8) {
+        int region = displayRegionSize(Math.max(width,height));
+        for (int bz=0;bz<height;bz+=region) for (int bx=0;bx<width;bx+=region)
+        for (int dz=bz;dz<Math.min(height,bz+region);dz+=8) for (int dx=bx;dx<Math.min(width,bx+region);dx+=8) {
             if(!current.getAsBoolean())return false;
             sampleGrid(x+dx*step,z+dz*step,step,Math.min(8,width-dx),Math.min(8,height-dz),
                     samples,offset+dz*stride+dx,stride,false,true);

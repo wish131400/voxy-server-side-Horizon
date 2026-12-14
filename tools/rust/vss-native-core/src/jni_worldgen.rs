@@ -265,7 +265,7 @@ pub extern "system" fn Java_dev_xantha_vss_client_prediction_RustWorldgenBackend
     let result = guarded(|| {
         if let Ok(w) = world(id) {
             Ok(
-                json!({"kind":"world","abi":6,"min_y":w.terrain.min_y,"height":w.terrain.height,"states":World::state_table(&w.palette),"biome_names":w.biome_names(),"phases":["density","base_columns","surface_rules","biome_colors","configured_feature_subset","approximate_preview"],"complete_worldgen":false,"terrablender_routing":w.uses_terrablender_routing(),"signed_sqrt":w.terrain.graph.uses_signed_sqrt()}),
+                json!({"kind":"world","abi":6,"min_y":w.terrain.min_y,"height":w.terrain.height,"states":World::state_table(&w.palette),"biome_names":w.biome_names(),"phases":["density","base_columns","surface_rules","biome_colors","configured_feature_subset","approximate_preview"],"complete_worldgen":false,"regional_display":!w.terrain.graph.requires_complete_column_order(),"terrablender_routing":w.uses_terrablender_routing(),"signed_sqrt":w.terrain.graph.uses_signed_sqrt()}),
             )
         } else {
             let v = volume(id)?;
@@ -1175,6 +1175,19 @@ pub extern "system" fn Java_dev_xantha_vss_client_prediction_RustWorldgenBackend
 
 /// Additive ABI 6 sidecar; the existing ten-int surface records stay unchanged.
 #[no_mangle]
+pub extern "system" fn Java_dev_xantha_vss_client_prediction_RustWorldgenBackend_biomeAtQuart(
+    mut e: JNIEnv, _c: JClass, id: jlong, x: jint, y: jint, z: jint,
+) -> jint {
+    let result = guarded(|| {
+        if x.abs_diff(0) > 7_500_000 || z.abs_diff(0) > 7_500_000 || y.abs_diff(0) > 500_000 {
+            return Err("biome quart coordinates".into());
+        }
+        world(id)?.noise_biome_index([x,y,z])
+    });
+    match result { Ok(n) => n, Err(err) => { fail(&mut e, err); -1 } }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_dev_xantha_vss_client_prediction_RustWorldgenBackend_biomeIndices(
     mut e: JNIEnv, _c: JClass, id: jlong, input: JByteBuffer, out: JByteBuffer, count: jint,
 ) -> jint {
@@ -1251,6 +1264,7 @@ pub extern "system" fn Java_dev_xantha_vss_client_prediction_RustWorldgenBackend
         // Compact and full descriptions share the bounds of every native column row.
         description["min_y"] = json!(w.terrain.min_y);
         description["height"] = json!(w.terrain.height);
+        description["regional_display"] = json!(!w.terrain.graph.requires_complete_column_order());
         description["terrablender_routing"] = json!(w.uses_terrablender_routing());
         description["signed_sqrt"] = json!(w.terrain.graph.uses_signed_sqrt());
         description["biome_names"] = json!(w.biome_names());

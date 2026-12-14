@@ -763,6 +763,7 @@ public final class PredictionTileManager implements AutoCloseable {
     private static final int NEAR_WORK_BURST = 3;
     private volatile double cameraBlockX, cameraBlockY, cameraBlockZ;
     private boolean cameraInitialized;
+    private final java.util.concurrent.atomic.LongAdder flightExactPromotions = new java.util.concurrent.atomic.LongAdder();
     private final PredictionFlightCoverage flight = new PredictionFlightCoverage();
     private List<PredictionTileKey> flightWork = List.of();
     private long nextFlightTurn, flightAdmissions;
@@ -938,6 +939,8 @@ public final class PredictionTileManager implements AutoCloseable {
     private final Set<PredictionTileKey> dirtyTiles = tileStates.flag(9);
     // Ground refreshes (captures/child mips) do not invalidate placement inputs.
     private final Set<PredictionTileKey> invalidatedSurfaces = tileStates.flag(10);
+    // Only local edits permit a partial handoff. Settings and city changes revoke the entire layer.
+    private final Set<PredictionTileKey> localSurfaceEdits = new java.util.HashSet<>();
     /**
      * Per-tile coverage epoch.  A tile's cell masks depend only on the
      * residency of tiles in its own quadtree column (a new child takes
@@ -1250,6 +1253,7 @@ public final class PredictionTileManager implements AutoCloseable {
             synchronized (surfaceContextLock) {
                 farDecorations = null;
             }
+            localSurfaceEdits.clear();
             invalidatedSurfaces.addAll(ready.keySet());
             invalidatedSurfaces.addAll(pending);
             invalidatedSurfaces.forEach(this::markDirty); surfaceReady.clear();
@@ -2050,6 +2054,7 @@ public final class PredictionTileManager implements AutoCloseable {
         dirtyTiles.remove(tile.key());
         derivedRefresh.remove(tile.key());
         captureRefresh.completed(tile.key());
+        localSurfaceEdits.remove(tile.key());
         invalidatedSurfaces.remove(tile.key());
         var trace=detailTraces.get(tile.key());
         if(trace!=null)trace.published(System.nanoTime(),captureEpoch);
@@ -2118,6 +2123,7 @@ public final class PredictionTileManager implements AutoCloseable {
         surfaceHandoffs.remove(key);
         partialSurfaceRanges.remove(key);
         surfaceCacheAttempts.remove(key);
+        localSurfaceEdits.remove(key);
         invalidatedSurfaces.remove(key);
         idleResidents.remove(key);
         relief.remove(key);
@@ -2312,6 +2318,7 @@ public final class PredictionTileManager implements AutoCloseable {
             cacheMissUntil.remove(key);
             captureEpochs.merge(key, 1L, Long::sum);
             markDirty(key);
+            localSurfaceEdits.remove(key);
             invalidatedSurfaces.add(key);
             surfaceReady.remove(key);
             failedAt.remove(key);
@@ -2891,7 +2898,7 @@ public final class PredictionTileManager implements AutoCloseable {
         }
         // Include neighboring columns used by seam walls. Retain old meshes
         // until their replacements are ready, and reject in-flight stale data.
-        Set<PredictionTileKey> affected = captureDependencies(columns);
+        Set<PredictionTileKey> affected = captureDependencies(columns, worldEdit);
         affected.removeIf(key -> !ready.containsKey(key) && !pending.contains(key));
         long now = System.nanoTime();
         for (PredictionTileKey key : affected) {
@@ -2900,7 +2907,7 @@ public final class PredictionTileManager implements AutoCloseable {
             storedTiles.remove(key);
             markDirty(key);
             if (worldEdit) {
-                invalidatedSurfaces.add(key);
+                if (invalidatedSurfaces.add(key)) localSurfaceEdits.add(key);
                 surfaceReady.remove(key);
             }
             failedAt.remove(key);
@@ -2910,12 +2917,16 @@ public final class PredictionTileManager implements AutoCloseable {
     }
 
     private Set<PredictionTileKey> captureDependencies(it.unimi.dsi.fastutil.longs.LongSet columns) {
+        return captureDependencies(columns, true);
+    }
+
+    private Set<PredictionTileKey> captureDependencies(it.unimi.dsi.fastutil.longs.LongSet columns, boolean worldEdit) {
         // Nether prediction uses generated volumes. Surface-only captures cannot change its input;
         // precise Voxy columns still replace the prediction through the normal ownership handoff.
         if (sampler.basicInteriorTerrain()) return new HashSet<>();
         Set<PredictionTileKey> affected = new HashSet<>();
         for (int lod = 0; lod < layout.levelCount(); lod++) {
-            int margin = Math.max(64, layout.tileBlocks(lod) / sampler.initialTerrainCellAxis(lod) * VssLodLayout.SAMPLE_MARGIN);
+            int margin = Math.max(worldEdit ? 64 : 0, layout.tileBlocks(lod) / sampler.initialTerrainCellAxis(lod) * VssLodLayout.SAMPLE_MARGIN);
             int span = layout.tileBlocks(lod);
             for (long column : columns) {
                 int chunkX = (int) (column >> 32), chunkZ = (int) column;
@@ -3044,6 +3055,7 @@ public final class PredictionTileManager implements AutoCloseable {
         captureEpochs.keySet().removeIf(key -> !ready.containsKey(key) && !pending.contains(key));
         dirtyTiles.removeIf(key -> !ready.containsKey(key) && !pending.contains(key));
         derivedRefresh.retainAll(dirtyTiles);
+        localSurfaceEdits.removeIf(key -> !ready.containsKey(key) && !pending.contains(key));
         invalidatedSurfaces.removeIf(key -> !ready.containsKey(key) && !pending.contains(key));
         surfaceCacheAttempts.keySet().removeIf(key -> !ready.containsKey(key) && !pending.contains(key));
     }
@@ -3410,6 +3422,7 @@ public final class PredictionTileManager implements AutoCloseable {
         result.put("surfacePipeline",surfacePipelineSnapshot());
         var far=farDecorations;
         result.put("farDecorations",far==null ? Map.of("initialized",false) : far.performanceSnapshot());
+        result.put("flightExactPromotions",flightExactPromotions.sum());
         result.put("farCompletionActive",activeFarCompletions.get());
         result.put("farPreviewActive",activeFarPreviews.get());
         result.put("flightCandidates",flightWork.size());
@@ -3854,12 +3867,13 @@ public final class PredictionTileManager implements AutoCloseable {
             PredictionSuspendedSamples.Identity resumeIdentity = null;
             int seedSamples = 0;
             final long captureEpoch;
-            final boolean retainSurface;
+            final boolean retainSurface, localEdit;
             synchronized (this) {
                 captureDeferred = dirtyTiles.contains(key) && ready.containsKey(key)
                         && captureRefresh.defer(key, System.nanoTime());
                 captureEpoch = captureEpochs.getOrDefault(key, 0L);
                 retainSurface = !invalidatedSurfaces.contains(key);
+                localEdit = localSurfaceEdits.contains(key);
                 // Only publication consumes the burst. A cancelled attempt
                 // must keep its first capture so the next one can coalesce.
                 if (!captureDeferred) captureRefresh.attempted(key, buildStartedNanos);
@@ -3920,7 +3934,13 @@ public final class PredictionTileManager implements AutoCloseable {
                     continueSurface = true;
                     return;
                 }
-                boolean approximateSurface=previewSurface || surface && !cacheOnly && useFarSurface(key);
+                // Decide at execution time, after queue wait. Keep the existing completion slot
+                // and the resident preview until the normal exact publisher accepts the result.
+                boolean promote = !previewSurface && !cacheOnly && buildSlots != null && buildSlots.farCompletion
+                        && farCompletion(key) && flight.approaching(cameraBlockX,cameraBlockZ,
+                        previousTerrain.baseBlockX(),previousTerrain.baseBlockZ(),previousTerrain.spanBlocks(),
+                        farDecorationRadius(),System.nanoTime());
+                boolean approximateSurface=previewSurface || surface && !cacheOnly && !promote && useFarSurface(key);
                 if (surface && !cacheOnly && !approximateSurface) {
                     int span = tileLayout.tileBlocks(key.lod());
                     vegetationForBuild(buildSurfaceSettings).deferIfRenderingBusy(key.tileX() * span,
@@ -3987,7 +4007,7 @@ public final class PredictionTileManager implements AutoCloseable {
                     var cities = cityHints.cacheSnapshot(base.baseX(), base.baseZ(), base.span()).buildings();
                     var surfaceVoxels=approximateSurface
                             ? previewSurface
-                                ? farDecorations().preview(base,cities,tileLayout.trees(),editedCells::contains,()->currentSurface.getAsBoolean() && farTemplatePreview(key))
+                                ? farDecorations().preview(base,previousTerrain.samples(),cities,tileLayout.trees(),editedCells::contains,()->currentSurface.getAsBoolean() && farTemplatePreview(key))
                                 : farDecorations().build(base,cities,tileLayout.trees(),editedCells::contains,()->currentSurface.getAsBoolean() && farRegion(key))
                             : base.withVegetation(plants,cities,complete);
                     if(approximateSurface)complete=surfaceVoxels.surfaceComplete();
@@ -4007,6 +4027,7 @@ public final class PredictionTileManager implements AutoCloseable {
                             storedTiles.contains(key), PredictionRelief.of(completed))) {
                         reservation.completeBuild(completed.retainedHeapBytes(), 0, false);
                         reservation = null;
+                        if(promote)flightExactPromotions.increment();
                         if(complete && !approximateSurface)persistVoxels(completed,revision,captureEpoch,buildSurfaceSettings,voxelIdentity);
                         builtTiles.incrementAndGet();
                     }
@@ -4072,6 +4093,7 @@ public final class PredictionTileManager implements AutoCloseable {
                 dev.xantha.vss.common.worldgen.LostCityPreview.Tile cityBuildings = citySnapshot.buildings();
                 int[] heights = new int[gridSize * gridSize];
                 ClientColumnSample[] samples = new ClientColumnSample[gridSize * gridSize];
+                var captureReader = capturedTerrain.new GridReader();
                 ClientColumnSample[] capturedOverrides = null;
                 // Bounded native batches evaluate the grid; the Java fallback
                 // samples the exterior surface without underground spans.
@@ -4088,7 +4110,7 @@ public final class PredictionTileManager implements AutoCloseable {
                     for (int z = 0; z < gridSize; z++) for (int x = 0; x < gridSize; x++) {
                         int blockX = baseBlockX + (x - VssLodLayout.SAMPLE_MARGIN) * stepBlocks;
                         int blockZ = baseBlockZ + (z - VssLodLayout.SAMPLE_MARGIN) * stepBlocks;
-                        ClientColumnSample captured = cachedGridSample(blockX, blockZ, stepBlocks);
+                        ClientColumnSample captured = cachedGridSample(blockX, blockZ, stepBlocks, captureReader);
                         if (captured != null && captured.captured()) {
                             if (capturedOverrides == null) capturedOverrides = new ClientColumnSample[samples.length];
                             capturedOverrides[z * gridSize + x] = captured;
@@ -4138,7 +4160,7 @@ public final class PredictionTileManager implements AutoCloseable {
                         ClientColumnSample sample = derivedParent != null ? batch[sampleIndex]
                                 : sampler.stagedSurface() ? batch[sampleIndex] : sampler.interiorTerrain() ? null
                                 : !diskHit && capturedOverrides != null && capturedOverrides[sampleIndex] != null
-                                        ? capturedOverrides[sampleIndex] : cachedGridSample(blockX, blockZ, stepBlocks);
+                                        ? capturedOverrides[sampleIndex] : cachedGridSample(blockX, blockZ, stepBlocks, captureReader);
                         if (sample == null && previousTerrain != null && dx >= 1 && dz >= 1) {
                             sample = previousTerrain.samples()[(dz - 1) * (cellAxis + 1) + dx - 1];
                             if (!sample.reusableFor(false) || sampler.interiorTerrain() && sample.volume() == null) sample = null;
@@ -4152,7 +4174,7 @@ public final class PredictionTileManager implements AutoCloseable {
                             sample = sampleAt(blockX, blockZ, key.lod(), stepBlocks);
                         }
                         if (!sampler.interiorTerrain())
-                            sample = capturedTerrain.sample(blockX, blockZ, stepBlocks, sample);
+                            sample = capturedTerrain.sample(blockX, blockZ, stepBlocks, sample, captureReader);
                         samples[sampleIndex] = sample;
                         heights[sampleIndex] = sample.surfaceY();
                     }
@@ -4187,6 +4209,8 @@ public final class PredictionTileManager implements AutoCloseable {
                         resident==null?null:resident.data().voxyTile,resident==null?null:resident.samples());
                 if (voxels != null && !surface && resident != null && retainSurface)
                     voxels = voxels.retainFeatures(resident.data().voxyTile);
+                else if (voxels != null && !surface && resident != null && localEdit)
+                    voxels = voxels.afterLocalEdit(resident.data().voxyTile, editedCells::contains);
                 PredictionVoxelData mesh = PredictionVoxelData.forVoxy(voxels);
                 requireBuildCurrent(key, captureEpoch, revision, activeAxis, surface, cacheOnly, buildView);
                 int meshGridSize = cellAxis + 1;
@@ -4206,7 +4230,7 @@ public final class PredictionTileManager implements AutoCloseable {
                 mesh.retainedVolumeBytes = PredictionSampleCompaction.volumeBytes(meshSamples,retainedSamples);
                 requireBuildCurrent(key, captureEpoch, revision, activeAxis, surface, cacheOnly, buildView);
                 PredictionDepthBound surfaceBounds = PredictionDepthBound.fromSamples(samples);
-                if (resident != null && !surface && retainSurface
+                if (resident != null && !surface && (retainSurface || localEdit)
                         && mesh.voxyTile.hasVegetation())
                     surfaceBounds = new PredictionDepthBound(Math.min(surfaceBounds.minY(), resident.depthBound().minY()),
                             Math.max(surfaceBounds.maxY(), resident.depthBound().maxY()));
@@ -4548,19 +4572,22 @@ public final class PredictionTileManager implements AutoCloseable {
                     });
             return samples;
         }
-        for (int z = 0; z < gridSize; z += 8) {
-            for (int x = 0; x < gridSize; x += 8) {
-                if (!captureCurrent.getAsBoolean()) return samples;
-                if (closed || paused || revision != meshRevision.get() || Thread.currentThread().isInterrupted()) {
-                    throw new java.util.concurrent.CancellationException();
+        int region = displayGrid ? rust.displayRegionSize(gridSize) : gridSize;
+        for (int bz = 0; bz < gridSize; bz += region) for (int bx = 0; bx < gridSize; bx += region) {
+            for (int z = bz; z < Math.min(gridSize, bz + region); z += 8) {
+                for (int x = bx; x < Math.min(gridSize, bx + region); x += 8) {
+                    if (!captureCurrent.getAsBoolean()) return samples;
+                    if (closed || paused || revision != meshRevision.get() || Thread.currentThread().isInterrupted()) {
+                        throw new java.util.concurrent.CancellationException();
+                    }
+                    int width = Math.min(8, gridSize - x), height = Math.min(8, gridSize - z);
+                    int originX = baseBlockX + (x - VssLodLayout.SAMPLE_MARGIN) * stepBlocks;
+                    int originZ = baseBlockZ + (z - VssLodLayout.SAMPLE_MARGIN) * stepBlocks;
+                    if (displayGrid) rust.sampleDisplayGridInPlace(originX, originZ, stepBlocks,
+                            width, height, samples, z * gridSize + x, gridSize);
+                    else rust.sampleGridInPlace(originX, originZ, stepBlocks,
+                            width, height, samples, z * gridSize + x, gridSize, preview);
                 }
-                int width = Math.min(8, gridSize - x), height = Math.min(8, gridSize - z);
-                int originX = baseBlockX + (x - VssLodLayout.SAMPLE_MARGIN) * stepBlocks;
-                int originZ = baseBlockZ + (z - VssLodLayout.SAMPLE_MARGIN) * stepBlocks;
-                if (displayGrid) rust.sampleDisplayGridInPlace(originX, originZ, stepBlocks,
-                        width, height, samples, z * gridSize + x, gridSize);
-                else rust.sampleGridInPlace(originX, originZ, stepBlocks,
-                        width, height, samples, z * gridSize + x, gridSize, preview);
             }
         }
         return samples;
@@ -4668,15 +4695,21 @@ public final class PredictionTileManager implements AutoCloseable {
         return sampleSingle(blockX, blockZ);
     }
 
-    private ClientColumnSample cachedGridSample(int blockX, int blockZ, int step) {
-        if (step < 16) return cachedSample(blockX, blockZ);
+    private ClientColumnSample cachedGridSample(int blockX, int blockZ, int step, PredictionCapturedTerrain.GridReader reader) {
+        if (step < 16) {
+            ClientColumnSample real = reader.exact(blockX, blockZ);
+            return real != null ? real : cachedPrediction(blockX, blockZ);
+        }
         // Coarse grids read area mips later, without probing thousands of unrelated fine chunk records.
         return sampleStore == null ? null : sampleStore.get(pack(blockX, blockZ));
     }
 
     private ClientColumnSample cachedSample(int blockX, int blockZ) {
         ClientColumnSample real = capturedTerrain.exact(blockX, blockZ);
-        if (real != null) return real;
+        return real != null ? real : cachedPrediction(blockX, blockZ);
+    }
+
+    private ClientColumnSample cachedPrediction(int blockX, int blockZ) {
         long sampleKey = pack(blockX, blockZ);
         ClientColumnSample sample = sampleCache.get(sampleKey);
         if (sample == null && sampleStore != null) {
@@ -4961,6 +4994,7 @@ public final class PredictionTileManager implements AutoCloseable {
         captureRefresh.clear();
         dirtyTiles.clear();
         derivedRefresh.clear();
+        localSurfaceEdits.clear();
         invalidatedSurfaces.clear();
         sampleCache.clear();
         storedTiles.clear();

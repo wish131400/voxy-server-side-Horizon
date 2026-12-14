@@ -477,7 +477,7 @@ class PredictionVegetationTest {
     }
 
     @Test void localPlacementFailuresRollbackOnlyTheCurrentChunkAndDoNotDisableTheFeature() {
-        for(int mode=0;mode<3;mode++) {
+        for(int mode=0;mode<4;mode++) {
             int failureMode=mode;
             var calls=new java.util.concurrent.atomic.AtomicInteger();
             Feature<NoneFeatureConfiguration> feature=new Feature<>(NoneFeatureConfiguration.CODEC) {
@@ -487,7 +487,8 @@ class PredictionVegetationTest {
                     if(calls.getAndIncrement()==0) {
                         if(failureMode==0)context.level().setBlock(pos.offset(512,0,0),Blocks.OAK_LOG.defaultBlockState(),3);
                         else if(failureMode==1)for(int i=0;i<65_536;i++)context.level().setBlock(pos,Blocks.OAK_LOG.defaultBlockState(),3);
-                        else context.level().getBlockState(pos.offset(512,0,0));
+                        else if(failureMode==2)context.level().getBlockState(pos.offset(512,0,0));
+                        else throw new UnsupportedOperationException("conditional mod hook");
                     }
                     return true;
                 }
@@ -501,7 +502,7 @@ class PredictionVegetationTest {
             assertTrue(prediction.chunk(4,0).values().stream().anyMatch(s->s.is(Blocks.OAK_LOG)),prediction.diagnostics());
             assertEquals(2,calls.get());
             assertEquals(failureMode == 0 ? 0L : 1L,prediction.performanceSnapshot().get("localFailures"));
-            assertEquals(0,prediction.performanceSnapshot().get("unsupportedFeatures"));
+            assertEquals(mode==3 ? 1 : 0,prediction.performanceSnapshot().get("unsupportedFeatures"));
         }
     }
 

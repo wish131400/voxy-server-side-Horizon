@@ -7,6 +7,7 @@ import dev.xantha.vss.networking.server.broadcast.FarPlayerBroadcaster;
 import dev.xantha.vss.networking.server.command.VSSServerCommands;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -29,6 +30,12 @@ public final class VSSMod implements ModInitializer {
                 VSSServerNetworking.onPlayerLogout(handler.player));
         ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) ->
                 VSSServerNetworking.onPlayerChangedDimension(player));
+        // A respawn replaces the player and can bypass the normal dimension-change event.
+        ServerPlayerEvents.AFTER_RESPAWN.register((previous, current, alive) -> {
+            if (!previous.level().dimension().equals(current.level().dimension())) {
+                VSSServerNetworking.onPlayerChangedDimension(current);
+            }
+        });
         ServerLifecycleEvents.SERVER_STARTING.register(VSSServerNetworking::onServerStarting);
         ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> {
             if (success) VSSServerNetworking.onWorldgenDataReload(server);

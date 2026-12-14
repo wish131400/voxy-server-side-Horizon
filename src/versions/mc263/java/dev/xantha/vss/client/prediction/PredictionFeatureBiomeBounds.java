@@ -50,7 +50,8 @@ final class PredictionFeatureBiomeBounds {
         try {
             for (var modifier : feature.placement()) {
                 if (!MODIFIERS.contains(modifier.getClass()) || !pristine.test(modifier.getClass())) return Plan.UNKNOWN;
-                if (modifier instanceof CountPlacement count && !intProvider(count.count(), pristine)) return Plan.UNKNOWN;
+                if (modifier instanceof CountPlacement count && !intProvider(count.count(), pristine)
+                        && !PredictionWeightedCount.known(count.count(), pristine)) return Plan.UNKNOWN;
                 if (modifier instanceof OffsetPlacement offset && (!intProvider(offset.x(), pristine)
                         || !intProvider(offset.y(), pristine) || !intProvider(offset.z(), pristine))) return Plan.UNKNOWN;
                 if (modifier instanceof HeightRangePlacement height) {

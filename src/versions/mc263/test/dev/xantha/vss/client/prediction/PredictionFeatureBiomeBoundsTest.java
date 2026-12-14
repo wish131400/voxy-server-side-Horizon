@@ -32,6 +32,19 @@ class PredictionFeatureBiomeBoundsTest {
         context = new WorldGenerationContext(dev.xantha.vss.testutil.TerrainPredictionFixtures.noise(), level);
     }
 
+    @Test void weightedTreeCountsRequirePristineNestedProviders() {
+        var count = PlacementModifier.CODEC.parse(com.mojang.serialization.JsonOps.INSTANCE,
+                com.google.gson.JsonParser.parseString("""
+                        {"type":"minecraft:count","count":{"type":"minecraft:weighted_list",
+                         "distribution":[{"data":2,"weight":9},{"data":3,"weight":1}]}}
+                        """)).result().orElseThrow();
+        var feature = PredictionPlacementExecutorTest.feature(List.of(count,
+                InSquarePlacement.spread(), SurfaceWaterDepthFilter.forMaxDepth(0), BiomeFilter.biome()));
+        assertTrue(PredictionFeatureBiomeBounds.compile(feature, c -> true).known());
+        assertFalse(PredictionFeatureBiomeBounds.compile(feature, c -> c != ConstantInt.class).known());
+        assertFalse(PredictionFeatureBiomeBounds.compile(feature, c -> c != net.minecraft.util.valueproviders.WeightedListInt.class).known());
+    }
+
     @Test void actualSulfurAndCaveVineResourcesIncludeAllPossibleBiomeFilterLocations() {
         var sulfur = feature("sulfur_pool");
         var vines = feature("classic_vines_cave_feature");

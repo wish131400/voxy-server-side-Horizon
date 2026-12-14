@@ -116,19 +116,29 @@ fn lazy_slope_matches_eager_materials_and_later_density_across_dimensions() {
 }
 
 #[test]
-fn legacy_materials_keep_eager_neighbour_query_even_without_a_steep_rule() {
-    let doc: Value = serde_json::from_str(include_str!("../../tests/fixtures/worldgen/overworld.json")).unwrap();
-    let mut t = Terrain::from_document(0, &doc).unwrap();
-    let blocks: Value = serde_json::from_str(include_str!("../../tests/fixtures/worldgen/blocks.json")).unwrap();
-    let mut palette = Palette::from_json(&blocks).unwrap();
-    let mut surface = Surface::new(&mut t, &doc, &mut palette).unwrap();
-    surface.replace_rule(Rule::Block(surface.default));
-    let colors = ClimateColors::new(vec![0; 65536], vec![0; 65536]).unwrap();
-    let biome = Biome { temperature: 0.8, downfall: 0.4, frozen: false,
-        grass: None, foliage: None, water: 0, modifier: crate::biome::GrassModifier::None };
-    let count = Cell::new(0);
-    let result = surface.display_materials(&t, 0, 0, 72, i32::MIN, "minecraft:plains", &biome,
-        &colors, || { count.set(count.get() + 1); false }, &mut None);
-    assert_eq!(result, [surface.default; 3]);
-    assert_eq!(count.get(), 1);
+fn legacy_slope_queries_respect_exposed_cache_order() {
+    for exposed in [false, true] {
+        let mut doc: Value = serde_json::from_str(include_str!("../../tests/fixtures/worldgen/overworld.json")).unwrap();
+        if exposed {
+            doc["settings"]["noise_router"]["initial_density_without_jaggedness"] = serde_json::json!({
+                "type": "minecraft:cache_2d", "argument": {
+                    "type": "minecraft:y_clamped_gradient", "from_y": -64, "to_y": 320,
+                    "from_value": 1.0, "to_value": -1.0
+                }
+            });
+        }
+        let mut t = Terrain::from_document(0, &doc).unwrap();
+        let blocks: Value = serde_json::from_str(include_str!("../../tests/fixtures/worldgen/blocks.json")).unwrap();
+        let mut palette = Palette::from_json(&blocks).unwrap();
+        let mut surface = Surface::new(&mut t, &doc, &mut palette).unwrap();
+        surface.replace_rule(Rule::Block(surface.default));
+        let colors = ClimateColors::new(vec![0; 65536], vec![0; 65536]).unwrap();
+        let biome = Biome { temperature: 0.8, downfall: 0.4, frozen: false,
+            grass: None, foliage: None, water: 0, modifier: crate::biome::GrassModifier::None };
+        let count = Cell::new(0);
+        let result = surface.display_materials(&t, 0, 0, 72, i32::MIN, "minecraft:plains", &biome,
+            &colors, || { count.set(count.get() + 1); false }, &mut None);
+        assert_eq!(result, [surface.default; 3]);
+        assert_eq!(count.get(), usize::from(exposed));
+    }
 }

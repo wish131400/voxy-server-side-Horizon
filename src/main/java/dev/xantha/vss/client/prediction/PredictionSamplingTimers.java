@@ -48,6 +48,12 @@ final class PredictionSamplingTimers {
         finally { nativeGrid.add(System.nanoTime() - start); }
     }
 
+    int biomeAtQuart(long world, int x, int y, int z) {
+        long start = System.nanoTime();
+        try { return RustWorldgenBackend.biomeAtQuart(world, x, y, z); }
+        finally { nativeBiome.add(System.nanoTime() - start); }
+    }
+
     int biomeIndices(long world, ByteBuffer quartXyz, ByteBuffer output, int count) {
         long start = System.nanoTime();
         try { return RustWorldgenBackend.biomeIndices(world, quartXyz, output, count); }

@@ -235,10 +235,28 @@ public class ClientTerrainSampler implements AutoCloseable {
         return surfaceMaterials == null ? sample : surfaceMaterials.resolvePreview(sample, x, z, terrain);
     }
 
+    private final java.util.concurrent.ConcurrentMap<Holder<Biome>, Integer> previewGroundMaterials =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     int previewGroundBlock(int x, int floor, int z) {
         var biome = previewBiome(x, floor - 1, z);
-        String path = biome.unwrapKey().map(key -> key.identifier().getPath()).orElse("");
-        return PredictionMaterialPalette.representativeBlock(path, false, lavaOcean, false);
+        return previewGroundMaterials.computeIfAbsent(biome, holder -> {
+            String path = holder.unwrapKey().map(key -> key.identifier().getPath()).orElse("");
+            // Runtime hooks can replace vanilla biome materials. A generic grass
+            // guess must not overwrite a material already resolved by native rules.
+            if (!lavaOcean && (holder.unwrapKey().map(key -> switch (key.identifier().toString()) {
+                        case "terrestria:dunes", "terrestria:canyon" -> true;
+                        default -> false;
+                    }).orElse(false)
+                    || holder.tags().anyMatch(tag -> switch (tag.location().toString()) {
+                        case "c:is_desert", "forge:is_desert" -> true;
+                        default -> false;
+                    }))) return PredictionMaterialPalette.representativeBlock("desert", false, false, false);
+            if (path.equals("stony_peaks") || path.equals("stony_shore") || path.equals("windswept_hills"))
+                return PredictionMaterialPalette.stoneIndex();
+            int block = PredictionMaterialPalette.representativeBlock(path, false, lavaOcean, false);
+            return block == PredictionMaterialPalette.grassBlockIndex() ? ClientColumnSample.NO_BLOCK : block;
+        });
     }
 
     public DimensionProfile profile() {
