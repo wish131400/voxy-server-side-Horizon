@@ -31,12 +31,10 @@ public final class VSSMod implements ModInitializer {
         ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, origin, destination) ->
                 VSSServerNetworking.onPlayerChangedDimension(player));
         // A respawn replaces the player and can bypass the normal dimension-change event.
-        ServerPlayerEvents.AFTER_RESPAWN.register((previous, current, alive) -> {
-            if (!previous.level().dimension().equals(current.level().dimension())) {
-                VSSServerNetworking.onPlayerChangedDimension(current);
-            }
-        });
+        ServerPlayerEvents.AFTER_RESPAWN.register((previous, current, alive) ->
+                VSSServerNetworking.onPlayerChangedDimension(current));
         ServerLifecycleEvents.SERVER_STARTING.register(VSSServerNetworking::onServerStarting);
+        ServerLifecycleEvents.SERVER_STARTED.register(VSSServerNetworking::onServerStarted);
         ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> {
             if (success) VSSServerNetworking.onWorldgenDataReload(server);
         });

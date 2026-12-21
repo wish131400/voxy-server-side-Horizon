@@ -8,11 +8,9 @@ import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import net.minecraft.core.Registry;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.chunk.PalettedContainerFactory;
 import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
@@ -65,14 +63,14 @@ public final class ColumnPayloadSplitter {
 
         for (SerializedSection section : sections) {
             boolean groupFull = currentGroup.size() >= MAX_SECTIONS_PER_GROUP;
-            boolean groupTooLarge = !currentGroup.isEmpty() && currentBytes + section.bytes().length > targetWireBytes;
+            boolean groupTooLarge = !currentGroup.isEmpty() && currentBytes + section.length() > targetWireBytes;
             if (groupFull || groupTooLarge) {
                 groups.add(List.copyOf(currentGroup));
                 currentGroup = new ArrayList<>(MAX_SECTIONS_PER_GROUP);
                 currentBytes = 0;
             }
             currentGroup.add(section);
-            currentBytes += section.bytes().length;
+            currentBytes += section.length();
         }
 
         if (!currentGroup.isEmpty()) {
@@ -122,7 +120,7 @@ public final class ColumnPayloadSplitter {
                 return ParsedSections.invalid();
             }
 
-            Registry<Biome> biomeRegistry = level.registryAccess().lookupOrThrow(Registries.BIOME);
+            var containers = PalettedContainerFactory.create(level.registryAccess());
             ArrayList<SerializedSection> sections = new ArrayList<>(sectionCount);
             for (int i = 0; i < sectionCount; i++) {
                 if (!buf.isReadable()) {
@@ -130,7 +128,7 @@ public final class ColumnPayloadSplitter {
                 }
                 int start = buf.readerIndex();
                 int sectionY = buf.readByte();
-                LevelChunkSection section = new LevelChunkSection(net.minecraft.world.level.chunk.PalettedContainerFactory.create(level.registryAccess()));
+                LevelChunkSection section = new LevelChunkSection(containers);
                 section.read(buf);
                 if (buf.readBoolean()) {
                     buf.skipBytes(DataLayer.SIZE);
@@ -138,10 +136,7 @@ public final class ColumnPayloadSplitter {
                 if (buf.readBoolean()) {
                     buf.skipBytes(DataLayer.SIZE);
                 }
-                int end = buf.readerIndex();
-                byte[] bytes = new byte[end - start];
-                System.arraycopy(rawSections, start, bytes, 0, bytes.length);
-                sections.add(new SerializedSection(sectionY, bytes));
+                sections.add(new SerializedSection(sectionY, rawSections, start, buf.readerIndex() - start));
             }
             if (buf.isReadable()) {
                 return ParsedSections.invalid();
@@ -177,9 +172,8 @@ public final class ColumnPayloadSplitter {
                 if (length <= 0 || length > buf.readableBytes()) {
                     return ParsedSections.invalid();
                 }
-                byte[] bytes = new byte[length];
-                buf.readBytes(bytes);
-                sections.add(new SerializedSection(sectionYs[i], bytes));
+                sections.add(new SerializedSection(sectionYs[i], rawSections, buf.readerIndex(), length));
+                buf.skipBytes(length);
             }
             return buf.isReadable() ? ParsedSections.invalid() : new ParsedSections(sections, true);
         } catch (Exception ignored) {
@@ -212,18 +206,19 @@ public final class ColumnPayloadSplitter {
     }
 
     private static byte[] writeGroup(List<SerializedSection> sections) {
-        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-        try {
-            buf.writeVarInt(sections.size());
-            for (SerializedSection section : sections) {
-                buf.writeBytes(section.bytes());
-            }
-            byte[] bytes = new byte[buf.readableBytes()];
-            buf.readBytes(bytes);
-            return bytes;
-        } finally {
-            buf.release();
+        // Groups contain at most eight sections, so the count is a one-byte VarInt.
+        int size = 1;
+        for (SerializedSection section : sections) {
+            size += section.length();
         }
+        byte[] bytes = new byte[size];
+        bytes[0] = (byte) sections.size();
+        int offset = 1;
+        for (SerializedSection section : sections) {
+            System.arraycopy(section.raw(), section.offset(), bytes, offset, section.length());
+            offset += section.length();
+        }
+        return bytes;
     }
 
     private static int[] replacementSectionYs(List<SerializedSection> sections) {
@@ -234,7 +229,7 @@ public final class ColumnPayloadSplitter {
         return sectionYs;
     }
 
-    private record SerializedSection(int sectionY, byte[] bytes) {
+    private record SerializedSection(int sectionY, byte[] raw, int offset, int length) {
     }
 
     private record ParsedSections(List<SerializedSection> sections, boolean valid) {

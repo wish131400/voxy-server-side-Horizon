@@ -1,6 +1,10 @@
 package dev.xantha.vss.networking;
 
 import dev.xantha.vss.common.VSSLogger;
+import dev.xantha.vss.networking.payloads.LodAnchorS2CPayload;
+import dev.xantha.vss.networking.payloads.TerrainBatchS2CPayload;
+import dev.xantha.vss.networking.payloads.TerrainHintS2CPayload;
+import dev.xantha.vss.networking.payloads.TerrainDemandC2SPayload;
 import dev.xantha.vss.networking.payloads.BandwidthUpdateC2SPayload;
 import dev.xantha.vss.networking.payloads.BatchChunkRequestC2SPayload;
 import dev.xantha.vss.networking.payloads.BatchResponseS2CPayload;
@@ -68,6 +72,12 @@ public final class VSSNetworking {
         PayloadTypeRegistry.playC2S().register(StructureTemplateRequestC2SPayload.TYPE, StructureTemplateRequestC2SPayload.STREAM_CODEC);
         ServerPlayNetworking.registerGlobalReceiver(StructureTemplateRequestC2SPayload.TYPE, (payload, context) ->
                 VSSServerNetworking.handleStructureTemplateRequest(payload, context.player()));
+        PayloadTypeRegistry.playS2C().register(LodAnchorS2CPayload.TYPE, LodAnchorS2CPayload.STREAM_CODEC);
+        PayloadTypeRegistry.playS2C().register(TerrainBatchS2CPayload.TYPE, TerrainBatchS2CPayload.STREAM_CODEC);
+        PayloadTypeRegistry.playS2C().register(TerrainHintS2CPayload.TYPE, TerrainHintS2CPayload.STREAM_CODEC);
+        PayloadTypeRegistry.playC2S().register(TerrainDemandC2SPayload.TYPE, TerrainDemandC2SPayload.STREAM_CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(TerrainDemandC2SPayload.TYPE, (payload, context) ->
+                dev.xantha.vss.networking.server.hints.TerrainHintService.demand(context.player(), payload));
         PayloadTypeRegistry.playS2C().register(SessionConfigS2CPayload.TYPE, SessionConfigS2CPayload.STREAM_CODEC);
         PayloadTypeRegistry.playS2C().register(BatchResponseS2CPayload.TYPE, BatchResponseS2CPayload.STREAM_CODEC);
         PayloadTypeRegistry.playS2C().register(DirtyColumnsS2CPayload.TYPE, DirtyColumnsS2CPayload.STREAM_CODEC);

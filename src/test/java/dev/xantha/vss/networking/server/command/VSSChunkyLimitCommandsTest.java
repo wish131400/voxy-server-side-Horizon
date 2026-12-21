@@ -19,6 +19,8 @@ class VSSChunkyLimitCommandsTest {
         if (System.getProperty("vss.configDir") == null)
             System.setProperty("vss.configDir", (java.nio.file.Path.of("build", "tmp", "chunky-limit-command-tests")).resolve("config").toString());
         dev.xantha.vss.testutil.MinecraftTestBootstrap.initialize();
+        // CONFIG may already have been initialized before this suite selected its directory.
+        VSSServerConfig.CONFIG.save();
     }
 
     private static CommandDispatcher<CommandSourceStack> dispatcher() {

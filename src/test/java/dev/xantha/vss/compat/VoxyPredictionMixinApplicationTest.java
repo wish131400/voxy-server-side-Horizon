@@ -134,6 +134,17 @@ class VoxyPredictionMixinApplicationTest {
                 assertTrue(dev.xantha.vss.mixin.voxy.VoxyPredictionPlugin.supportsNodeCommit(harness::getClassNode));
                 assertTrue(node.interfaces.contains("dev/xantha/vss/compat/VoxyPredictionBridge$NodeCommit"));
 
+                for (var method : node.methods) {
+                    if (!(method.name.equals("updateChildSectionsInner") && method.desc.equals("(JIB)V")
+                            || method.name.equals("finishRequest") && method.desc.equals(
+                            "(ILme/cortex/voxy/client/core/rendering/hierachical/NodeChildRequest;)V"))) continue;
+                    var calls = java.util.stream.StreamSupport.stream(method.instructions.spliterator(), false)
+                            .filter(MethodInsnNode.class::isInstance).map(MethodInsnNode.class::cast).toList();
+                    if (calls.stream().anyMatch(c -> c.owner.equals("me/cortex/voxy/common/Logger")
+                            && c.name.equals("warn") && c.desc.equals("([Ljava/lang/Object;)V"))) {
+                        assertTrue(calls.stream().anyMatch(c -> c.name.contains("allowNodeWarning")), method.name);
+                    }
+                }
                 var store=node.fields.stream().filter(f->f.name.equals("nodeData")).findFirst().orElseThrow();
                 var storeNode=harness.getClassNode(org.objectweb.asm.Type.getType(store.desc).getClassName());
                 assertTrue(storeNode.methods.stream().anyMatch(m->m.name.equals("getNodeChildExistence") && m.desc.equals("(I)B")));

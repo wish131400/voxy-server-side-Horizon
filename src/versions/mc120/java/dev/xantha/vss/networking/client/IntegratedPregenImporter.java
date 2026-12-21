@@ -35,7 +35,12 @@ final class IntegratedPregenImporter {
         var level = Minecraft.getInstance().level;
         if (!supports(server) || manager == null || level == null || !level.dimension().equals(dimension)
                 || !data.isDeliverable() || !data.hasBody()
-                || !data.coverage().filterKey().equals(ClientConnectionIdentity.columnFilterKey())) return false;
+                || !data.coverage().filterKey().equals(ClientConnectionIdentity.columnFilterKey())) {
+            // Return false only for temporary queue pressure. Reject incompatible
+            // columns through the normal completion path so disk fallback can run.
+            completed.accept(false);
+            return true;
+        }
         var retryMap = new java.util.concurrent.atomic.AtomicBoolean();
         return TASKS.offer(data.encodedSize(), () -> {
             if (!valid.getAsBoolean() || !supports(server) || Minecraft.getInstance().level != level

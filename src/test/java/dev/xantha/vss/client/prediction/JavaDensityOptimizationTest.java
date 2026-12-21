@@ -58,14 +58,13 @@ class JavaDensityOptimizationTest {
         }
     }
 
-    @Test void noiseScaleLookupSurvivesRenamedRecordAccessors() throws Exception {
-        assertEquals(.375, PredictionRawDensity.yScale(new Noise(null, 2, .375)));
-        assertEquals(0, PredictionRawDensity.yScale(new ShiftedNoise(null,null,null,2,0,null)));
+    @Test void noiseScaleLookupUsesVanillaCodecIdentity() throws Exception {
+        var noise = net.minecraft.data.registries.VanillaRegistries.createLookup()
+                .lookupOrThrow(net.minecraft.core.registries.Registries.NOISE).getOrThrow(Noises.TEMPERATURE);
+        assertEquals(.375, PredictionRawDensity.yScale(DensityFunctions.noise(noise, 2, .375)));
+        assertEquals(0, PredictionRawDensity.yScale(DensityFunctions.shiftedNoise2d(
+                DensityFunctions.zero(), DensityFunctions.zero(), 2, noise)));
     }
-
-    // Production Forge records use SRG names, not the Mojmap method yScale().
-    private record Noise(Object f_1_, double f_2_, double f_3_) { }
-    private record ShiftedNoise(Object f_1_, Object f_2_, Object f_3_, double f_4_, double f_5_, Object f_6_) { }
 
     @Test void coldBatchLocalityAndOreElisionAreMeasured() throws Exception {
         var doc = document("overworld");
@@ -83,6 +82,17 @@ class JavaDensityOptimizationTest {
                 else for(int bz=0;bz<34;bz+=8)for(int bx=0;bx<34;bx+=8)
                     for(int z=bz;z<Math.min(bz+8,34);z++)for(int x=bx;x<Math.min(bx+8,34);x++)b[z*34+x]=batch.sampleSurface(base+x*2,z*2);
                 if(linear)rt=System.nanoTime()-start;else bt=System.nanoTime()-start;
+            }
+            // Different registry snapshots can assign different local palette slots.
+            var names = batch.cacheBiomes();
+            var indices = row.cacheBiomeIndices();
+            for (int i=0; i<b.length; i++) if (b[i].biomeIndex() >= 0)
+                b[i] = b[i].withBiomeIndex(indices.get(names.get(b[i].biomeIndex())));
+            for (int i=0; i<a.length; i++) if (a[i].biomeIndex()!=b[i].biomeIndex()) {
+                // Vanilla RTree can pick either equidistant leaf after a different previous query.
+                assertClimateTie(row, (base + (i%34)*2)>>2, (a[i].surfaceY()-1)>>2, ((i/34)*2)>>2,
+                        a[i].biomeIndex(), b[i].biomeIndex());
+                b[i] = b[i].withBiomeIndex(a[i].biomeIndex());
             }
             assertArrayEquals(a,b);
             if(round>0){rowMs[round-1]=rt/1e6;batchMs[round-1]=bt/1e6;}
@@ -129,6 +139,22 @@ class JavaDensityOptimizationTest {
             doc.add("biome_source", JsonParser.parseString("{\"type\":\"minecraft:fixed\",\"biome\":\"minecraft:plains\"}"));
             compare("mountain", doc);
         }
+    }
+
+    private static void assertClimateTie(ClientTerrainSampler sampler, int x, int y, int z, int a, int b) throws Exception {
+        var source = sampler.biomeSourceContext();
+        var parameters = source.getClass().getDeclaredMethod("parameters");
+        parameters.setAccessible(true);
+        var list = (net.minecraft.world.level.biome.Climate.ParameterList<?>)parameters.invoke(source);
+        var target = sampler.randomStateContext().sampler().sample(x,y,z);
+        var fitness = net.minecraft.world.level.biome.Climate.ParameterPoint.class.getDeclaredMethod(
+                "fitness", net.minecraft.world.level.biome.Climate.TargetPoint.class);
+        fitness.setAccessible(true);
+        var distances = new HashMap<Object,Long>();
+        for (var pair : list.values()) distances.merge(pair.getSecond(), (Long)fitness.invoke(pair.getFirst(), target), Math::min);
+        long best = Collections.min(distances.values());
+        assertEquals(best, distances.get(sampler.cacheBiomeHolder(a)));
+        assertEquals(best, distances.get(sampler.cacheBiomeHolder(b)));
     }
 
     private static JsonObject document(String dimension) throws Exception {

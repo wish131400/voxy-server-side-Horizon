@@ -11,15 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class SingleplayerGenerationConfigTest {
-    @Test void generationDefaultsFollowEnvironmentWithoutOverwritingSavedChoices() throws Exception {
-        var loader = org.mockito.Mockito.mock(net.fabricmc.loader.api.FabricLoader.class);
-        try (var fabric = org.mockito.Mockito.mockStatic(net.fabricmc.loader.api.FabricLoader.class)) {
-            fabric.when(net.fabricmc.loader.api.FabricLoader::getInstance).thenReturn(loader);
-            for (var environment : net.fabricmc.api.EnvType.values()) {
-                org.mockito.Mockito.when(loader.getEnvironmentType()).thenReturn(environment);
-                assertGenerationDefaults(environment == net.fabricmc.api.EnvType.SERVER);
-            }
-        }
+    @Test void generationDefaultsOnWithoutOverwritingSavedChoices() throws Exception {
+        assertGenerationDefaults(true);
     }
 
     private void assertGenerationDefaults(boolean expectedDefault) throws Exception {

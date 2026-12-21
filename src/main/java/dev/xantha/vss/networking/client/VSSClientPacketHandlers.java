@@ -1,6 +1,9 @@
 package dev.xantha.vss.networking.client;
 
 import dev.xantha.vss.common.VSSLogger;
+import dev.xantha.vss.networking.payloads.TerrainBatchS2CPayload;
+import dev.xantha.vss.networking.payloads.TerrainHintS2CPayload;
+import dev.xantha.vss.networking.payloads.LodAnchorS2CPayload;
 import dev.xantha.vss.networking.payloads.BatchResponseS2CPayload;
 import dev.xantha.vss.networking.payloads.DirtyColumnsS2CPayload;
 import dev.xantha.vss.networking.payloads.FarPlayersS2CPayload;
@@ -30,6 +33,12 @@ public final class VSSClientPacketHandlers {
                 net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking::send);
         net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking.registerGlobalReceiver(
                 ServerIdentityS2CPayload.TYPE, (payload, context) -> handleServerIdentity(payload));
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
+                LodAnchorS2CPayload.TYPE, (payload, context) -> handleLodAnchor(payload));
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
+                TerrainBatchS2CPayload.TYPE, (payload, context) -> handleTerrainBatch(payload));
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
+                TerrainHintS2CPayload.TYPE, (payload, context) -> handleTerrainHint(payload));
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
                 SessionConfigS2CPayload.TYPE, (payload, context) -> handleSessionConfig(payload));
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
@@ -82,6 +91,18 @@ public final class VSSClientPacketHandlers {
         ClientConnectionIdentity.acceptServerIdentity(payload);
     }
 
+    public static void handleTerrainBatch(TerrainBatchS2CPayload payload) {
+        runOnClientThread(() -> VSSClientNetworking.handleTerrainBatch(payload));
+    }
+
+    public static void handleTerrainHint(TerrainHintS2CPayload payload) {
+        runOnClientThread(() -> VSSClientNetworking.handleTerrainHint(payload));
+    }
+
+    public static void handleLodAnchor(LodAnchorS2CPayload payload) {
+        runOnClientThread(() -> VSSClientNetworking.handleLodAnchor(payload));
+    }
+
     public static void handleBatchResponse(BatchResponseS2CPayload payload) {
         runOnClientThread(() -> VSSClientNetworking.handleBatchResponse(payload));
     }
@@ -121,6 +142,12 @@ public final class VSSClientPacketHandlers {
     private static void handleDirectPayload(CustomPacketPayload payload) {
         if (payload instanceof SessionConfigS2CPayload sessionConfig) {
             VSSClientNetworking.handleSessionConfig(sessionConfig);
+        } else if (payload instanceof LodAnchorS2CPayload anchor) {
+            VSSClientNetworking.handleLodAnchor(anchor);
+        } else if (payload instanceof TerrainBatchS2CPayload batch) {
+            VSSClientNetworking.handleTerrainBatch(batch);
+        } else if (payload instanceof TerrainHintS2CPayload hint) {
+            VSSClientNetworking.handleTerrainHint(hint);
         } else if (payload instanceof BatchResponseS2CPayload batchResponse) {
             VSSClientNetworking.handleBatchResponse(batchResponse);
         } else if (payload instanceof DirtyColumnsS2CPayload dirtyColumns) {

@@ -46,6 +46,9 @@ final class PredictionBackendSelection {
             identity = "ftf-runtime-surface-r1:" + identity;
         if (!dev.xantha.vss.api.worldgen.DensityFunctionReplacements.empty())
             identity = "density-replacements-r1:" + dev.xantha.vss.api.worldgen.DensityFunctionReplacements.identity() + ':' + identity;
+        // The old 16-block preview march could cache the floor below a thin roof.
+        if (generator != null && plan.kind() == TerrainPredictionPlan.Kind.NOISE_GRAPH)
+            identity = "density-preview-height-r1:" + (identity == null ? "legacy" : identity);
         // Both early and live readers must skip old flooded and grass-only previews.
         if (generator != null && plan.kind() == TerrainPredictionPlan.Kind.NOISE_GRAPH)
             identity = "aquifer-material-r1:" + (identity == null ? "legacy" : identity);

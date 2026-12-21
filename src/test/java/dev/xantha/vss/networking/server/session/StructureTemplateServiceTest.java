@@ -44,7 +44,9 @@ class StructureTemplateServiceTest {
         when(server.getPlayerList()).thenReturn(players);
         var player = mock(ServerPlayer.class);
         UUID uuid = UUID.randomUUID(); when(player.getUUID()).thenReturn(uuid);
-        var serverField = ServerPlayer.class.getField("server"); serverField.setAccessible(true); serverField.set(player, server);
+        var level = mock(net.minecraft.server.level.ServerLevel.class);
+        when(player.level()).thenReturn(level);
+        when(level.getServer()).thenReturn(server);
         when(players.getPlayer(uuid)).thenReturn(player);
         var sent = new ArrayList<StructureTemplateFragmentS2CPayload>();
         var encoded = new java.util.ArrayDeque<Runnable>();
