@@ -970,6 +970,8 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
         class Writer {
             final BlockPos.MutableBlockPos cursor=new BlockPos.MutableBlockPos();
             net.minecraft.world.level.levelgen.Heightmap surface,floor;
+            net.minecraft.world.level.chunk.LevelChunkSection section;
+            int sectionY = Integer.MIN_VALUE;
 
             void put(int x,int y,int z,BlockState state) {
                 if(state.isAir())return;
@@ -983,7 +985,13 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
                     }
                     return;
                 }
-                chunk.getSection(chunk.getSectionIndex(y)).setBlockState(x,y&15,z,state);
+                // Both native layouts visit a column vertically. Air gaps can skip section boundaries.
+                int sy = y >> 4;
+                if (sy != sectionY) {
+                    section = chunk.getSection(chunk.getSectionIndex(y));
+                    sectionY = sy;
+                }
+                section.setBlockState(x,y&15,z,state);
                 surface.update(x,y,z,state);
                 floor.update(x,y,z,state);
             }

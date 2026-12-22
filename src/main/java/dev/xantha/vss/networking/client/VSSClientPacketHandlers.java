@@ -2,6 +2,7 @@ package dev.xantha.vss.networking.client;
 
 import dev.xantha.vss.common.VSSLogger;
 import dev.xantha.vss.networking.payloads.TerrainBatchS2CPayload;
+import dev.xantha.vss.networking.payloads.TerrainRegionS2CPayload;
 import dev.xantha.vss.networking.payloads.TerrainHintS2CPayload;
 import dev.xantha.vss.networking.payloads.LodAnchorS2CPayload;
 import dev.xantha.vss.networking.payloads.BatchResponseS2CPayload;
@@ -59,6 +60,8 @@ public final class VSSClientPacketHandlers {
                 LostCityHintsS2CPayload.TYPE, (payload, context) -> handleLostCityHints(payload));
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
                 StructureTemplateFragmentS2CPayload.TYPE, (payload, context) -> handleStructureTemplateFragment(payload));
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
+                TerrainRegionS2CPayload.TYPE, (payload, context) -> handleTerrainRegion(payload));
     }
 
     public static boolean tryHandleIntegratedHostPayload(ServerPlayer player, CustomPacketPayload payload) {
@@ -89,6 +92,10 @@ public final class VSSClientPacketHandlers {
 
     public static void handleServerIdentity(ServerIdentityS2CPayload payload) {
         ClientConnectionIdentity.acceptServerIdentity(payload);
+    }
+
+    public static void handleTerrainRegion(TerrainRegionS2CPayload payload) {
+        runOnClientThread(() -> VSSClientNetworking.handleTerrainRegion(payload));
     }
 
     public static void handleTerrainBatch(TerrainBatchS2CPayload payload) {
@@ -166,6 +173,8 @@ public final class VSSClientPacketHandlers {
             dev.xantha.vss.client.prediction.ClientPredictionState.onLostCityHints(hints);
         } else if (payload instanceof StructureTemplateFragmentS2CPayload fragment) {
             handleStructureTemplateFragment(fragment);
+        } else if (payload instanceof TerrainRegionS2CPayload region) {
+            VSSClientNetworking.handleTerrainRegion(region);
         }
     }
 
