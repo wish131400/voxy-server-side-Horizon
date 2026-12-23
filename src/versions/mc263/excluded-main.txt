@@ -6,3 +6,4 @@ dev/xantha/vss/client/prediction/DensityCompilation.java
 dev/xantha/vss/client/prediction/PredictionRawDensity.java
 dev/xantha/vss/client/prediction/PredictionVanillaDensity.java
 dev/xantha/vss/client/prediction/PredictionDensityOrder.java
+dev/xantha/vss/client/prediction/PredictionCompiledClimate.java

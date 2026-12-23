@@ -8,6 +8,8 @@ import dev.xantha.vss.networking.payloads.LodAnchorS2CPayload;
 import dev.xantha.vss.networking.payloads.TerrainHintS2CPayload;
 import dev.xantha.vss.networking.payloads.TerrainBatchS2CPayload;
 import dev.xantha.vss.networking.payloads.TerrainDemandC2SPayload;
+import dev.xantha.vss.networking.payloads.TerrainRegionC2SPayload;
+import dev.xantha.vss.networking.payloads.TerrainRegionS2CPayload;
 import dev.xantha.vss.networking.server.VSSServerNetworking;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -35,11 +37,14 @@ class OptionalClientNetworkingTest {
              var configuration = mockStatic(net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking.class);
              var identity = mockStatic(dev.xantha.vss.networking.server.ServerIdentityConfigurationTask.class)) {
             VSSNetworking.register();
-            verify(PayloadTypeRegistry.playS2C()).register(LodAnchorS2CPayload.TYPE, LodAnchorS2CPayload.STREAM_CODEC);
-            verify(PayloadTypeRegistry.playS2C()).register(TerrainHintS2CPayload.TYPE, TerrainHintS2CPayload.STREAM_CODEC);
-            verify(PayloadTypeRegistry.playS2C()).register(TerrainBatchS2CPayload.TYPE, TerrainBatchS2CPayload.STREAM_CODEC);
-            verify(PayloadTypeRegistry.playC2S()).register(TerrainDemandC2SPayload.TYPE, TerrainDemandC2SPayload.STREAM_CODEC);
+            verify(FabricPayloadRegistries.playS2C()).register(LodAnchorS2CPayload.TYPE, LodAnchorS2CPayload.STREAM_CODEC);
+            verify(FabricPayloadRegistries.playS2C()).register(TerrainHintS2CPayload.TYPE, TerrainHintS2CPayload.STREAM_CODEC);
+            verify(FabricPayloadRegistries.playS2C()).register(TerrainBatchS2CPayload.TYPE, TerrainBatchS2CPayload.STREAM_CODEC);
+            verify(FabricPayloadRegistries.playC2S()).register(TerrainDemandC2SPayload.TYPE, TerrainDemandC2SPayload.STREAM_CODEC);
+            verify(FabricPayloadRegistries.playS2C()).register(TerrainRegionS2CPayload.TYPE, TerrainRegionS2CPayload.STREAM_CODEC);
+            verify(FabricPayloadRegistries.playC2S()).register(TerrainRegionC2SPayload.TYPE, TerrainRegionC2SPayload.STREAM_CODEC);
             play.verify(() -> ServerPlayNetworking.registerGlobalReceiver(eq(TerrainDemandC2SPayload.TYPE), any()));
+            play.verify(() -> ServerPlayNetworking.registerGlobalReceiver(eq(TerrainRegionC2SPayload.TYPE), any()));
             var listener = mock(net.minecraft.server.network.ServerConfigurationPacketListenerImpl.class);
             var server = mock(net.minecraft.server.MinecraftServer.class);
             var callback = net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents.CONFIGURE.invoker();

@@ -649,6 +649,11 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
                                            ClientColumnSample[] retained,int offset,int rowStride,boolean preview) {
         return sampleGrid(x,z,spacing,width,height,retained,offset,rowStride,preview,false);
     }
+    // Only a staged basic preview may combine interpolated display misses with server hints.
+    ClientColumnSample[] sampleBasicPreviewGridInPlace(int x,int z,int spacing,int width,int height,
+                                                       ClientColumnSample[] retained,int offset,int rowStride) {
+        return sampleGrid(x,z,spacing,width,height,retained,offset,rowStride,true,true);
+    }
     ClientColumnSample[] sampleDisplayGridInPlace(int x,int z,int spacing,int width,int height,
                                                   ClientColumnSample[] retained,int offset,int rowStride) {
         return sampleGrid(x,z,spacing,width,height,retained,offset,rowStride,false,true);

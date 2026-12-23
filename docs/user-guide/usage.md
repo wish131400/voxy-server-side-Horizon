@@ -60,3 +60,10 @@ JAR 内包含 Windows x64、Linux x64 / ARM64、macOS Intel / Apple Silicon 的 
 真实列缓存和预测缓存按世界、维度与种子隔离；各 Minecraft 目标使用独立协议和列格式。兼容记录优先恢复，生成规则修复通过成品缓存身份区分旧结果；正常升级不要求删除整个缓存。预测不写入 Voxy 的真实持久缓存。
 
 预测是生成规则的近似，实际玩家修改、部分模组后处理及未验证生成内容以服务端真实列为准。接口和算法检查不代表任意整合包、地图模组或光影包均已验收，具体范围见 [兼容矩阵](../compatibility/README.md)和[世界生成适配](../compatibility/worldgen.md)。
+
+
+## 线程分配和地形协同
+
+新配置默认使用流畅优先（`performanceTier = low`），预测工作线程数为逻辑线程数的四分之一，至少 2 个且不超过可用数量。已有档位保留。16 线程机器上，流畅优先使用 4 个，均衡使用 8 个。只有自定义档位读取 `predictionWorkerThreads`。26.3 的 Vulkan 预测加速默认关闭（`predictionVulkanAcceleration = false`）。
+
+独立服务器默认开启地形协同（`enableTerrainHints`）。管理员使用 `/vss coop [get|enable|disable]` 或 `/vss 协同 [查看|开启|关闭]`，设置会保存并刷新在线玩家会话。关闭后客户端自行计算预览。真实区块生成、种子同步、缺失地形估算的独立开关会保留。关闭生成或关闭 `enableMissingTerrainHints` 时只能共享已有数据。

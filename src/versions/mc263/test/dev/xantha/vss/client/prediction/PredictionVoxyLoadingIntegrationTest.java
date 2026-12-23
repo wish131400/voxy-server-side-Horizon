@@ -684,7 +684,7 @@ class PredictionVoxyLoadingIntegrationTest {
     }
 
     private static PredictionSchedulePreparation.Input scheduleInput(PredictionTileManager manager,PredictionTileKey key) throws Exception {
-        return new PredictionSchedulePreparation.Input(manager.layout(),null,null,0,80,0,.01,-64,320,0,List.of(key),
+        return new PredictionSchedulePreparation.Input(PredictionNearPreload.OFF,manager.layout(),null,null,0,80,0,.01,-64,320,0,List.of(key),
                 manager.renderSnapshot(),Set.of(key),Set.of(key),Set.copyOf((Set<PredictionTileKey>)field("surfaceReady").get(manager)),
                 Set.of(),java.util.Set.of(),Set.of(),Set.of(),Map.of(key,32),Map.of(key,32),Map.of(),Map.of(),PredictionMediumCoverage.EMPTY,
                 false,false,false,false,Map.of(),Set.of(),Set.of(),Collections.nCopies(manager.layout().levelCount(),32),null,

@@ -1,5 +1,6 @@
 package dev.xantha.vss.networking.server;
 
+import dev.xantha.vss.networking.server.hints.TerrainHintService;
 import dev.xantha.vss.networking.server.sending.ColumnDeliveryService;
 import dev.xantha.vss.networking.server.session.PlayerSessionLookup;
 
@@ -18,7 +19,6 @@ import dev.xantha.vss.networking.server.runtime.ServerNetworkingLifecycle;
 import dev.xantha.vss.networking.server.sending.GeneratedColumnFlusher;
 import dev.xantha.vss.networking.server.sending.QueuedColumnSender;
 import dev.xantha.vss.networking.server.session.PlayerSessionManager;
-import dev.xantha.vss.networking.server.session.WorldgenProfileHolder;
 import dev.xantha.vss.networking.server.state.PlayerRequestRegistry;
 import dev.xantha.vss.networking.server.state.PlayerRequestState;
 import dev.xantha.vss.networking.server.storage.ColumnLodCache;
@@ -28,6 +28,7 @@ import dev.xantha.vss.common.VSSConstants;
 import dev.xantha.vss.common.VSSLogger;
 import dev.xantha.vss.config.VSSServerConfig;
 import dev.xantha.vss.networking.VSSNetworking;
+import dev.xantha.vss.networking.payloads.LodAnchorS2CPayload;
 import dev.xantha.vss.networking.payloads.BandwidthUpdateC2SPayload;
 import dev.xantha.vss.networking.payloads.BatchChunkRequestC2SPayload;
 import dev.xantha.vss.networking.payloads.BatchResponseS2CPayload;
@@ -124,7 +125,8 @@ public final class VSSServerNetworking {
             PRIORITY_SEND_COLUMNS_PER_TICK,
             DIAGNOSTIC_INTERVAL_NANOS,
             SERVER_LIFECYCLE,
-            COLUMN_DELIVERY);
+            COLUMN_DELIVERY,
+            REQUEST_STATS);
     private static final ServerNetworkingLifecycle SERVER_RUNTIME = new ServerNetworkingLifecycle(
             PLAYER_REGISTRY,
             GENERATION_SERVICE,
@@ -144,6 +146,15 @@ public final class VSSServerNetworking {
             SERVER_LIFECYCLE);
 
     private VSSServerNetworking() {
+    }
+
+    /** Background-only lookup. Never request generation or invalidate an older entry on a miss. */
+    public static dev.xantha.vss.common.processing.EncodedColumnData cachedForMap(MinecraftServer server,
+            net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension, int x, int z) {
+        var memory = COLUMN_CACHE.peek(dimension, x, z);
+        if (memory != null) return memory.columnData();
+        var stored = PERSISTENT_COLUMN_STORE.read(server, dimension, x, z, 0L);
+        return stored == null ? null : stored.columnData();
     }
 
     public static boolean isLifecycleStale(long lifecycleEpoch) {
@@ -189,6 +200,7 @@ public final class VSSServerNetworking {
     }
 
     public static void applyRuntimeConfig() {
+        TerrainHintService.reset();
         SERVER_RUNTIME.applyRuntimeConfig();
     }
 
@@ -242,10 +254,29 @@ public final class VSSServerNetworking {
             dev.xantha.vss.networking.server.session.StructureTemplateService.handle(player, payload);
     }
 
+    public static PlayerRequestState terrainHintSession(ServerPlayer player) {
+        var server = player.level().getServer();
+        if (server == null || !server.isSameThread() || isServerStopping()
+                || server.getPlayerList().getPlayer(player.getUUID()) != player) return null;
+        return PLAYER_REGISTRY.get(player.getUUID());
+    }
+
+    public static dev.xantha.vss.common.processing.EncodedColumnData peekHintColumn(int x, int z) {
+        var entry = COLUMN_CACHE.peek(net.minecraft.world.level.Level.OVERWORLD, x, z);
+        return entry == null || !entry.isDeliverable() ? null : entry.columnData();
+    }
+
+    public static boolean hintReadPressure() { return DISK_RUNTIME.hasLiveReadPressure(); }
+
+    public static boolean generatingHintColumn(int x, int z) {
+        return GENERATION_SERVICE.isGenerating(net.minecraft.world.level.Level.OVERWORLD, x, z);
+    }
+
     public static void invalidateCachedColumn(ServerLevel level, int cx, int cz, long dirtyTimestamp) {
         if (isServerStopping()) {
             return;
         }
+        TerrainHintService.invalidate(level.dimension(), cx, cz);
         COLUMN_CACHE.invalidateOlderThan(level.dimension(), cx, cz, dirtyTimestamp);
         PERSISTENT_COLUMN_WRITER.invalidate(level.dimension(), cx, cz, dirtyTimestamp);
     }
@@ -294,10 +325,13 @@ public final class VSSServerNetworking {
     }
 
     public static void onPlayerChangedDimension(ServerPlayer player) {
+        TerrainHintService.forget(player.getUUID());
         SESSION_MANAGER.dimensionChanged(player);
     }
 
     public static void onPlayerLogout(ServerPlayer player) {
+        TerrainHintService.forget(player.getUUID());
+        SESSION_MANAGER.forgetWorldgenProfile(player.getUUID());
         LostCityHintService.forgetPlayer(player.getUUID());
         dev.xantha.vss.networking.server.session.StructureTemplateService.forgetPlayer(player.getUUID());
         SERVER_RUNTIME.onPlayerLogout(player);
@@ -305,22 +339,62 @@ public final class VSSServerNetworking {
 
     public static void onServerTick(MinecraftServer server) {
         dev.xantha.vss.networking.server.session.StructureTemplateService.tick(server);
+        TerrainHintService.prune(server, PLAYER_REGISTRY);
         SERVER_RUNTIME.onServerTick(server);
+        logLodTraffic(server, false);
+        if (server.isDedicatedServer() && !isServerStopping() && VSSServerConfig.CONFIG.enabled && !PLAYER_REGISTRY.isEmpty()) {
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                PlayerRequestState state = PLAYER_REGISTRY.get(player.getUUID());
+                if (state == null || !net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.canSend(player, LodAnchorS2CPayload.TYPE.id())) continue;
+                var dimension = player.level().dimension();
+                int x = player.getBlockX() >> 4, z = player.getBlockZ() >> 4;
+                if (state.updateAnchor(dimension, x, z, server.getTickCount())) {
+                    VSSNetworking.sendToPlayer(player, new LodAnchorS2CPayload(
+                            dimension.identifier(), x, z, LodAnchorS2CPayload.UPDATE));
+                }
+            }
+        }
+        SESSION_MANAGER.tickWorldgenProfiles(server);
     }
 
     public static void onServerStarting(MinecraftServer server) {
-        WorldgenProfileHolder.clear();
+        SESSION_MANAGER.clearWorldgenProfiles();
+        TerrainHintService.reset();
         SERVER_RUNTIME.onServerStarting();
+        REQUEST_STATS.resetLodTraffic(System.nanoTime());
+    }
+
+    public static void onServerStarted(MinecraftServer server) {
+        SESSION_MANAGER.warmWorldgenProfile(server);
     }
 
     public static void onWorldgenDataReload(MinecraftServer server) {
-        WorldgenProfileHolder.clear();
+        SESSION_MANAGER.clearWorldgenProfiles();
         bumpAndRefreshSessionConfigs(server);
     }
 
+    private static void logLodTraffic(MinecraftServer server, boolean stopping) {
+        var config = VSSServerConfig.CONFIG;
+        String line = REQUEST_STATS.pollLodTraffic(System.nanoTime(), config.totalBandwidthBytesPerSecond(),
+                config.sendPacketsPerTick, stopping);
+        if (line == null || !config.debugLogging) return;
+        long queued = 0L, encoding = 0L;
+        var players = PLAYER_REGISTRY.states();
+        for (PlayerRequestState state : players) {
+            queued += state.queuedBytes();
+            encoding += state.sendWindow().pendingBytes();
+        }
+        VSSLogger.debug(line + " syncPlayersNow=" + players.size() + " queuedEstimatedBytesNow=" + queued
+                + " encodingEstimatedBytesNow=" + encoding + " rollingMsptNow="
+                + server.getAverageTickTime()
+                + TerrainHintService.diagnostics());
+    }
+
     public static void onServerStopping(MinecraftServer server) {
+        logLodTraffic(server, true);
         LostCityHintService.stop();
+        TerrainHintService.reset();
         SERVER_RUNTIME.onServerStopping(server);
-        WorldgenProfileHolder.clear();
+        SESSION_MANAGER.clearWorldgenProfiles();
     }
 }

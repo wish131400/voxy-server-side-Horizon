@@ -15,7 +15,7 @@ class VSSServerCommandsTest {
     @BeforeAll static void initialize() {
         if (System.getProperty("vss.configDir") == null)
             System.setProperty("vss.configDir", (java.nio.file.Path.of("build", "tmp", "command-tests")).resolve("config").toString());
-        net.minecraft.SharedConstants.tryDetectVersion();
+        dev.xantha.vss.testutil.MinecraftTestBootstrap.initialize();
     }
 
     static CommandSourceStack source(int permission) {
@@ -62,6 +62,14 @@ class VSSServerCommandsTest {
             for (String removed : new String[] {"concurrency", "并发", "设置并发"})
                 assertNull(command.getChild(removed), root + " " + removed);
         }
+    }
+
+    @Test void removedRequestLimitAliasesAreNotRegistered() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        VSSServerCommands.register(dispatcher);
+        var root = dispatcher.getRoot().getChild("vss");
+        assertNull(root.getChild("request_limits"));
+        assertNull(root.getChild("请求限速"));
     }
 
     @Test void helpAndUnknownTopicsProduceUsableFeedback() throws Exception {

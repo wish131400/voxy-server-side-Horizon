@@ -263,6 +263,8 @@ public class ClientTerrainSampler implements AutoCloseable {
         return profile;
     }
 
+    // Set once before publication, only for an untransformed decoder snapshot.
+    String decodedGeneratorHash;
     final void bindPredictionBackend(String diagnostics, String cacheNamespace) {
         predictionBackend = diagnostics;
         predictionCacheNamespace = cacheNamespace;

@@ -1,6 +1,14 @@
 package dev.xantha.vss.networking;
 
 import dev.xantha.vss.common.VSSLogger;
+import dev.xantha.vss.networking.server.hints.TerrainHintService;
+import dev.xantha.vss.networking.payloads.LodAnchorS2CPayload;
+import dev.xantha.vss.networking.payloads.TerrainBatchS2CPayload;
+import dev.xantha.vss.networking.payloads.TerrainHintS2CPayload;
+import dev.xantha.vss.networking.payloads.TerrainDemandC2SPayload;
+import dev.xantha.vss.networking.payloads.TerrainRegionC2SPayload;
+import dev.xantha.vss.networking.payloads.TerrainRegionS2CPayload;
+
 import dev.xantha.vss.networking.payloads.BandwidthUpdateC2SPayload;
 import dev.xantha.vss.networking.payloads.BatchChunkRequestC2SPayload;
 import dev.xantha.vss.networking.payloads.BatchResponseS2CPayload;
@@ -84,6 +92,17 @@ public final class VSSNetworking {
         codec(WorldgenProfileFragmentS2CPayload.TYPE, WorldgenProfileFragmentS2CPayload.STREAM_CODEC);
         codec(LostCityHintsS2CPayload.TYPE, LostCityHintsS2CPayload.STREAM_CODEC);
         codec(StructureTemplateFragmentS2CPayload.TYPE, StructureTemplateFragmentS2CPayload.STREAM_CODEC);
+        codec(LodAnchorS2CPayload.TYPE, LodAnchorS2CPayload.STREAM_CODEC);
+        codec(TerrainBatchS2CPayload.TYPE, TerrainBatchS2CPayload.STREAM_CODEC);
+        codec(TerrainHintS2CPayload.TYPE, TerrainHintS2CPayload.STREAM_CODEC);
+        codec(TerrainDemandC2SPayload.TYPE, TerrainDemandC2SPayload.STREAM_CODEC);
+        codec(TerrainRegionC2SPayload.TYPE, TerrainRegionC2SPayload.STREAM_CODEC);
+        codec(TerrainRegionS2CPayload.TYPE, TerrainRegionS2CPayload.STREAM_CODEC);
+        receive(TerrainDemandC2SPayload.TYPE, TerrainDemandC2SPayload.STREAM_CODEC,
+                (payload, player) -> TerrainHintService.demand(player, payload));
+        receive(TerrainRegionC2SPayload.TYPE, TerrainRegionC2SPayload.STREAM_CODEC, (payload, player) -> {
+            if (supportsTerrainRegions(player)) TerrainHintService.region(player, payload);
+        });
         receive(HandshakeC2SPayload.TYPE, HandshakeC2SPayload.STREAM_CODEC, VSSServerNetworking::handleHandshake);
         receive(BatchChunkRequestC2SPayload.TYPE, BatchChunkRequestC2SPayload.STREAM_CODEC, VSSServerNetworking::handleBatchRequest);
         receive(CancelRequestC2SPayload.TYPE, CancelRequestC2SPayload.STREAM_CODEC, VSSServerNetworking::handleCancel);
@@ -109,7 +128,19 @@ public final class VSSNetworking {
         sender.accept(payload);
     }
 
+    private static boolean supportsWideTerrainRegions(ServerPlayer player) {
+        var state = VSSServerNetworking.terrainHintSession(player);
+        return state != null && state.supportsWideTerrainRegions();
+    }
+
+    private static boolean supportsTerrainRegions(ServerPlayer player) {
+        var state = VSSServerNetworking.terrainHintSession(player);
+        return state != null && state.supportsTerrainRegions() && ServerPlayNetworking.canSend(player, TerrainRegionS2CPayload.TYPE.id());
+    }
+
     public static void sendToPlayer(ServerPlayer player, LegacyPayload payload) {
+        if (payload instanceof SessionConfigS2CPayload config)
+            payload = config.negotiateTerrainRegions(supportsTerrainRegions(player), supportsWideTerrainRegions(player));
         if (trySendToIntegratedHost(player, payload)) {
             return;
         }

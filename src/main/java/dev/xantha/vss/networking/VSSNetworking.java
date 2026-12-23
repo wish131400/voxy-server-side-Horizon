@@ -30,7 +30,6 @@ import dev.xantha.vss.compat.BandwidthOptimizerCompat;
 import io.netty.channel.Channel;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.loader.api.FabricLoader;
-import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -52,46 +51,48 @@ public final class VSSNetworking {
     private static Consumer<CustomPacketPayload> clientSender;
 
     public static void register() {
-        PayloadTypeRegistry.configurationS2C().register(ServerIdentityS2CPayload.TYPE, ServerIdentityS2CPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playC2S().register(HandshakeC2SPayload.TYPE, HandshakeC2SPayload.STREAM_CODEC);
+        var clientbound = FabricPayloadRegistries.playS2C();
+        var serverbound = FabricPayloadRegistries.playC2S();
+        FabricPayloadRegistries.configurationS2C().register(ServerIdentityS2CPayload.TYPE, ServerIdentityS2CPayload.STREAM_CODEC);
+        serverbound.register(HandshakeC2SPayload.TYPE, HandshakeC2SPayload.STREAM_CODEC);
         ServerPlayNetworking.registerGlobalReceiver(HandshakeC2SPayload.TYPE, (payload, context) ->
                 VSSServerNetworking.handleHandshake(payload, context.player()));
-        PayloadTypeRegistry.playC2S().register(BatchChunkRequestC2SPayload.TYPE, BatchChunkRequestC2SPayload.STREAM_CODEC);
+        serverbound.register(BatchChunkRequestC2SPayload.TYPE, BatchChunkRequestC2SPayload.STREAM_CODEC);
         ServerPlayNetworking.registerGlobalReceiver(BatchChunkRequestC2SPayload.TYPE, (payload, context) ->
                 VSSServerNetworking.handleBatchRequest(payload, context.player()));
-        PayloadTypeRegistry.playC2S().register(CancelRequestC2SPayload.TYPE, CancelRequestC2SPayload.STREAM_CODEC);
+        serverbound.register(CancelRequestC2SPayload.TYPE, CancelRequestC2SPayload.STREAM_CODEC);
         ServerPlayNetworking.registerGlobalReceiver(CancelRequestC2SPayload.TYPE, (payload, context) ->
                 VSSServerNetworking.handleCancel(payload, context.player()));
-        PayloadTypeRegistry.playC2S().register(BandwidthUpdateC2SPayload.TYPE, BandwidthUpdateC2SPayload.STREAM_CODEC);
+        serverbound.register(BandwidthUpdateC2SPayload.TYPE, BandwidthUpdateC2SPayload.STREAM_CODEC);
         ServerPlayNetworking.registerGlobalReceiver(BandwidthUpdateC2SPayload.TYPE, (payload, context) ->
                 VSSServerNetworking.handleBandwidthUpdate(payload, context.player()));
-        PayloadTypeRegistry.playC2S().register(RegionPresenceC2SPayload.TYPE, RegionPresenceC2SPayload.STREAM_CODEC);
+        serverbound.register(RegionPresenceC2SPayload.TYPE, RegionPresenceC2SPayload.STREAM_CODEC);
         ServerPlayNetworking.registerGlobalReceiver(RegionPresenceC2SPayload.TYPE, (payload, context) ->
                 VSSServerNetworking.handleRegionPresence(payload, context.player()));
-        PayloadTypeRegistry.playC2S().register(LostCityHintsC2SPayload.TYPE, LostCityHintsC2SPayload.STREAM_CODEC);
+        serverbound.register(LostCityHintsC2SPayload.TYPE, LostCityHintsC2SPayload.STREAM_CODEC);
         ServerPlayNetworking.registerGlobalReceiver(LostCityHintsC2SPayload.TYPE, (payload, context) ->
                 VSSServerNetworking.handleLostCityHints(payload, context.player()));
-        PayloadTypeRegistry.playC2S().register(StructureTemplateRequestC2SPayload.TYPE, StructureTemplateRequestC2SPayload.STREAM_CODEC);
+        serverbound.register(StructureTemplateRequestC2SPayload.TYPE, StructureTemplateRequestC2SPayload.STREAM_CODEC);
         ServerPlayNetworking.registerGlobalReceiver(StructureTemplateRequestC2SPayload.TYPE, (payload, context) ->
                 VSSServerNetworking.handleStructureTemplateRequest(payload, context.player()));
-        PayloadTypeRegistry.playS2C().register(LodAnchorS2CPayload.TYPE, LodAnchorS2CPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playS2C().register(TerrainBatchS2CPayload.TYPE, TerrainBatchS2CPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playS2C().register(TerrainHintS2CPayload.TYPE, TerrainHintS2CPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playC2S().register(TerrainDemandC2SPayload.TYPE, TerrainDemandC2SPayload.STREAM_CODEC);
+        clientbound.register(LodAnchorS2CPayload.TYPE, LodAnchorS2CPayload.STREAM_CODEC);
+        clientbound.register(TerrainBatchS2CPayload.TYPE, TerrainBatchS2CPayload.STREAM_CODEC);
+        clientbound.register(TerrainHintS2CPayload.TYPE, TerrainHintS2CPayload.STREAM_CODEC);
+        serverbound.register(TerrainDemandC2SPayload.TYPE, TerrainDemandC2SPayload.STREAM_CODEC);
         ServerPlayNetworking.registerGlobalReceiver(TerrainDemandC2SPayload.TYPE, (payload, context) ->
                 dev.xantha.vss.networking.server.hints.TerrainHintService.demand(context.player(), payload));
-        PayloadTypeRegistry.playS2C().register(SessionConfigS2CPayload.TYPE, SessionConfigS2CPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playS2C().register(BatchResponseS2CPayload.TYPE, BatchResponseS2CPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playS2C().register(DirtyColumnsS2CPayload.TYPE, DirtyColumnsS2CPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playS2C().register(VoxelColumnS2CPayload.TYPE, VoxelColumnS2CPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playS2C().register(FarPlayersS2CPayload.TYPE, FarPlayersS2CPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playS2C().register(HandshakeRequestS2CPayload.TYPE, HandshakeRequestS2CPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playS2C().register(WorldgenProfileS2CPayload.TYPE, WorldgenProfileS2CPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playS2C().register(WorldgenProfileFragmentS2CPayload.TYPE, WorldgenProfileFragmentS2CPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playS2C().register(LostCityHintsS2CPayload.TYPE, LostCityHintsS2CPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playS2C().register(StructureTemplateFragmentS2CPayload.TYPE, StructureTemplateFragmentS2CPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playC2S().register(TerrainRegionC2SPayload.TYPE, TerrainRegionC2SPayload.STREAM_CODEC);
-        PayloadTypeRegistry.playS2C().register(TerrainRegionS2CPayload.TYPE, TerrainRegionS2CPayload.STREAM_CODEC);
+        clientbound.register(SessionConfigS2CPayload.TYPE, SessionConfigS2CPayload.STREAM_CODEC);
+        clientbound.register(BatchResponseS2CPayload.TYPE, BatchResponseS2CPayload.STREAM_CODEC);
+        clientbound.register(DirtyColumnsS2CPayload.TYPE, DirtyColumnsS2CPayload.STREAM_CODEC);
+        clientbound.register(VoxelColumnS2CPayload.TYPE, VoxelColumnS2CPayload.STREAM_CODEC);
+        clientbound.register(FarPlayersS2CPayload.TYPE, FarPlayersS2CPayload.STREAM_CODEC);
+        clientbound.register(HandshakeRequestS2CPayload.TYPE, HandshakeRequestS2CPayload.STREAM_CODEC);
+        clientbound.register(WorldgenProfileS2CPayload.TYPE, WorldgenProfileS2CPayload.STREAM_CODEC);
+        clientbound.register(WorldgenProfileFragmentS2CPayload.TYPE, WorldgenProfileFragmentS2CPayload.STREAM_CODEC);
+        clientbound.register(LostCityHintsS2CPayload.TYPE, LostCityHintsS2CPayload.STREAM_CODEC);
+        clientbound.register(StructureTemplateFragmentS2CPayload.TYPE, StructureTemplateFragmentS2CPayload.STREAM_CODEC);
+        serverbound.register(TerrainRegionC2SPayload.TYPE, TerrainRegionC2SPayload.STREAM_CODEC);
+        clientbound.register(TerrainRegionS2CPayload.TYPE, TerrainRegionS2CPayload.STREAM_CODEC);
         ServerPlayNetworking.registerGlobalReceiver(TerrainRegionC2SPayload.TYPE, (payload, context) -> {
             if (supportsTerrainRegions(context.player()))
                 dev.xantha.vss.networking.server.hints.TerrainHintService.region(context.player(), payload);
