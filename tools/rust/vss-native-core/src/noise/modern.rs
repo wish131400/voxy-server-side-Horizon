@@ -683,3 +683,47 @@ mod vector_gradient_tests {
         }
     }
 }
+
+impl Blended {
+    pub(crate) fn supports_sky_bound(&self) -> bool {
+        self.absolute_bound().is_finite()
+            && self
+                .min
+                .layers
+                .iter()
+                .chain(&self.max.layers)
+                .chain(&self.main.layers)
+                .all(|layer| layer.smear.is_some_and(|v| (1e-12..=10000.).contains(&v)))
+    }
+
+    // Bound the unsampled prefix of each FBM without evaluating the selector.
+    // Each gradient uses two axes. With smear <= 10000, the floor bias
+    // adds at most 0.001. Allow 2.01 per missing octave plus 1e-4 for
+    // FP32 rounding in the reversed accumulation and selector lerp.
+    // Blended::new fixes both stacks to 16 weights of 2^i / 65536.
+    pub(crate) fn sky_bound(&self, p: [i32; 3], target: f64) -> f64 {
+        if target > 2.01 {
+            return 2.01;
+        }
+        let [x, y, z] = p.map(|i| i as f64);
+        let mut sums = [0f64; 2];
+        let mut bound = 2.01;
+        for i in (12..16).rev() {
+            for (j, noise) in [&self.min, &self.max].iter().enumerate() {
+                let l = &noise.layers[i];
+                let a = l.noise.modern_sample::<true, 0>(
+                    x * self.xz * l.frequency,
+                    y * self.y * l.frequency,
+                    z * self.xz * l.frequency,
+                    l.smear,
+                );
+                sums[j] += l.amplitude as f64 * a as f64;
+            }
+            bound = sums[0].max(sums[1]) + 2.01 * ((1u32 << i) - 1) as f64 / 65536. + 0.0001;
+            if bound < target {
+                break;
+            }
+        }
+        bound
+    }
+}

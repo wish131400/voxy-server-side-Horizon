@@ -861,7 +861,7 @@ impl Surface {
             .abs()
             .min(g.noise(self.iceberg[1], x as f64 * 1.28, 0., z as f64 * 1.28) * 15.)
     }
-    fn frozen(
+    pub(crate) fn frozen(
         &self,
         g: &Graph,
         w: &mut Volume,

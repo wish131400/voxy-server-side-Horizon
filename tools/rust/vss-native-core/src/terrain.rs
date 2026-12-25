@@ -64,6 +64,7 @@ impl Fluid {
     }
 }
 pub struct Terrain {
+    sky: Option<crate::density::sky::Sky>,
     pub graph: Graph,
     pub min_y: i32,
     pub height: i32,
@@ -230,7 +231,9 @@ impl Terrain {
         let mut air = top + 1;
         let mut y = top;
         loop {
-            if self.graph.raw_positive(self.final_density, [x, y, z], scratch, correction) {
+            let air_sample = self.sky.is_some_and(|plan|
+                plan.preview_air(&self.graph, scratch, [x, y, z]));
+            if !air_sample && self.graph.raw_positive(self.final_density, [x, y, z], scratch, correction) {
                 let mut solid = y;
                 while air - solid > 4 {
                     let middle = solid + (air - solid) / 2;
@@ -320,6 +323,10 @@ impl Terrain {
         Ok(Self {
             min_y,
             height,
+            sky: graph.compile_sky(
+                graph.surface_search_width(cell_width),
+                graph.surface_search_height(cell_height),
+            ),
             cell_width,
             cell_height,
             surface_cell_height: graph.surface_search_height(cell_height),
@@ -1236,8 +1243,22 @@ impl Job<'_> {
             .reuse_density_cells
             .then(|| self.density_ceiling.get(&horizontal).copied())
             .flatten();
+        // Use an existing whole-cell proof first. Otherwise enter the
+        // compiled air scan directly, then continue from its first unknown
+        // cell without restarting at the top of the world.
+        let start = ceiling.unwrap_or_else(|| {
+            let top = t.min_y + t.height;
+            if self.display {
+                if let Some(plan) = t.sky {
+                    return plan.ceiling(
+                        &t.graph, &mut self.scratch, [x, z], t.min_y, top, self.reuse_density_cells,
+                    );
+                }
+            }
+            top
+        });
         let mut proved_ceiling = ceiling.is_some();
-        for bottom in (t.min_y..ceiling.unwrap_or(t.min_y + t.height))
+        for bottom in (t.min_y..start)
             .step_by(cell_height as usize)
             .rev()
         {
@@ -2580,3 +2601,6 @@ mod preliminary_height_format_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod sky_tests;
