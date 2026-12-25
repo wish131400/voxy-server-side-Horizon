@@ -12,8 +12,8 @@ def verify_runtime_worldgen(archive, references):
         ("client/prediction/PredictionSurfaceTerrainSampler", "client/prediction/PredictionSurfaceStage", "<init>"),
         ("client/prediction/PredictionDiskCache", "client/prediction/PredictionVoxelCache", "writeAndDigest"),
         ("client/prediction/PredictionPlacementExecutor", "client/prediction/PredictionIdentityPlans", "get"),
-        ("client/prediction/PredictionTileManager", "client/prediction/PredictionSurfaceRefinement", "basicPass"),
-        ("client/prediction/PredictionTileManager", "client/prediction/PredictionSurfaceRefinement", "completeGridSlice"),
+        ("client/prediction/PredictionTileBuild$TerrainGrid", "client/prediction/PredictionSurfaceRefinement", "basicPass"),
+        ("client/prediction/PredictionGridSampler", "client/prediction/PredictionSurfaceRefinement", "completeGridSlice"),
         # Partial terrain is cacheable; quality ordering prevents later downgrades.
         ("client/prediction/PredictionDiskCache", "client/prediction/PredictionSurfaceRefinement", "quality"),
         ("client/prediction/PredictionDiskCache", "client/prediction/PredictionVoxelCache", "quality"),

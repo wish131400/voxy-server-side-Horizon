@@ -23,7 +23,7 @@ gradlew remapJar -PmcTarget=1.20.1
 gradlew jar -PmcTarget=26.1.2
 ```
 
-标准产物位于 `lib`，例如 `vss-0.3.8-fabric-1.21.11.jar`。文件名不追加临时修复后缀，构建标识和源码摘要写入 JAR 清单。
+标准产物位于 `lib`，例如 `vss-0.3.9-fabric-1.21.11.jar`。文件名不追加临时修复后缀，构建标识和源码摘要写入 JAR 清单。
 
 编译依赖与运行下限分别维护：`loader_version` 和目标表中的 `api` 固定常规构建依赖；`loader_min_version`、各目标可选的 `loaderMin` 和 `apiMin` 写入安装包的最低依赖声明。不要将编译版本直接用作运行下限。
 
@@ -41,7 +41,7 @@ CI 对每个目标执行最低依赖编译，再使用固定编译依赖运行�
 
 当前八目标候选包的构建标识为 `20261102-modern-generation`，包含此前兼容修复，并修复 26.x 树木环境准入与 26.3 GPU 成本选择，按群系专门化材质规则和按需噪声输入。八目标均由源码重新构建，使用本轮重新编译并审查的五平台原生库。生产源码摘要记录在 JAR 清单和 `lib/manifest.json`；该摘要不等同于 Git 提交号。发布时逐目标核对生产源码、实际字节码、版本和五平台原生库，`lib/SHA256SUMS.txt` 列出各标准 JAR 和合包的校验值。
 
-`lib/vss-0.3.8.zip` 按 Minecraft 版本分目录收纳构建，附带构建清单和源码摘要。该合包只包含本仓库的 Fabric 版本。
+`lib/vss-0.3.9.zip` 按 Minecraft 版本分目录收纳构建，附带构建清单和源码摘要。该合包只包含本仓库的 Fabric 版本。
 
 本轮原生源码摘要与五平台文件校验值记录在包内元数据，成品核对实际 GPU 调用链、现代装饰缓存身份及公共修复。Windows 完整生成复测与 Linux / macOS 交叉编译分别记录；其他平台硬件和游戏内帧率没有执行验证。26.3 首轮完整路径改善约 1.8%–4.0%，仍未追平 NeoForge 1.21.1，见[本轮记录](../history/performance/modern-generation-repair-20261102.md)。此前 FreeTerraForged 实际发行包检查保留其[阶段边界](../history/validation.md#freeterraforged-fabric-新旧运行时兼容2026-10-31)，不自动计作本轮重新执行。
 

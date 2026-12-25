@@ -3,7 +3,7 @@
   "commit": "a5e14581564239915eea9e2174a7193699529c13",
   "workingTreeModified": true,
   "buildKind": "local-cross",
-  "sourceSha256": "38b9d43e316f6d588f2829aa5be4ded8f6e327c430be2c8a6cb106830ec42ff2",
+  "sourceSha256": "c2727bd4a85703240d2707ac1422847009a5a7c6c816f51dbd5a89642c1f28ca",
   "libraries": {
     "linux-aarch64/libvss_native_core.so": "35fb7dfaddf5260a5e009f5af1eed204bf0f4cb97665eb2ba2310fa7a865e3e3",
     "linux-x86_64/libvss_native_core.so": "adec5cf752c40218e2de86ecd161e22f3cd1d926be9c45152bea5adb95ae8cc5",

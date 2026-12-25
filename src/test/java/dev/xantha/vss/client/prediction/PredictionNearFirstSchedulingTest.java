@@ -275,7 +275,14 @@ class PredictionNearFirstSchedulingTest {
                 try { return (PredictionTileKey)get(task,"key"); }
                 catch(Exception failure) { throw new AssertionError(failure); }
             }).toList());
-            release.countDown();await(manager);
+            release.countDown();
+            // The first eight reads can drain before the owner admits the remaining four.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (!manager.renderSnapshot().tiles().keySet().containsAll(keys)
+                    && manager.failedTileCount() == 0 && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            await(manager);
             assertTrue(manager.renderSnapshot().tiles().keySet().containsAll(keys));
             assertEquals(0,calls.get(),"warm restoration never waits for generation or local parents");
         } finally {release.countDown();}
