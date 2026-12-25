@@ -342,7 +342,7 @@ public final class VSSServerNetworking {
         TerrainHintService.prune(server, PLAYER_REGISTRY);
         SERVER_RUNTIME.onServerTick(server);
         logLodTraffic(server, false);
-        if (server.isDedicatedServer() && !isServerStopping() && VSSServerConfig.CONFIG.enabled && !PLAYER_REGISTRY.isEmpty()) {
+        if (!isServerStopping() && VSSServerConfig.CONFIG.enabled && !PLAYER_REGISTRY.isEmpty()) {
             for (ServerPlayer player : server.getPlayerList().getPlayers()) {
                 PlayerRequestState state = PLAYER_REGISTRY.get(player.getUUID());
                 if (state == null || !net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.canSend(player, LodAnchorS2CPayload.TYPE)) continue;
