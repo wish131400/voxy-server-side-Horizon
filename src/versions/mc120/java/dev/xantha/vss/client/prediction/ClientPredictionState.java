@@ -130,6 +130,7 @@ public final class ClientPredictionState {
                 || payload.dimensions().isEmpty() || payload.registries().length == 0) {
             return;
         }
+        if (observedBlockTags == null) observedBlockTags = PredictionVoxelCache.currentTagIdentity();
         seed = payload.seed();
         revision = payload.revision();
         Minecraft minecraft = Minecraft.getInstance();
@@ -869,7 +870,12 @@ public final class ClientPredictionState {
         clearLevelTracking();
     }
 
-    public static void clear() { VoxyPredictionBridge.reset(); dimensionProfiles.clear(); reset(false); }
+    public static void clear() {
+        observedBlockTags = null;
+        VoxyPredictionBridge.reset();
+        dimensionProfiles.clear();
+        reset(false);
+    }
 
     /** Refresh resource-derived colors; Voxy owns model/atlas and GPU reconstruction. */
     static void resourcesChanged() {
@@ -889,7 +895,13 @@ public final class ClientPredictionState {
         PredictionRenderer.resetOcclusion();
     }
 
+    private static byte[] observedBlockTags;
+
     public static void tagsChanged() {
+        byte[] current = PredictionVoxelCache.currentTagIdentity();
+        if (java.util.Arrays.equals(current, observedBlockTags)) return;
+        observedBlockTags = current;
+        RustWorldgenDocument.invalidateSharedInputs();
         PredictionVegetationTraits.invalidate();
         MANAGERS.values().forEach(PredictionTileManager::invalidateContent);
     }

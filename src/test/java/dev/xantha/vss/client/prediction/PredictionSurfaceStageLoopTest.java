@@ -12,6 +12,26 @@ class PredictionSurfaceStageLoopTest {
     @BeforeAll static void bootstrap() { PredictionNetherDecorationTest.bootstrap(); }
     @AfterAll static void restore() { PredictionNetherDecorationTest.restore(); }
 
+    @Test void decorationReadsSharePostSurfaceVolumeWithoutBiomeWork() {
+        var context = PredictionNetherDecorationTest.sampler(Biomes.CRIMSON_FOREST, false);
+        var built = new java.util.concurrent.atomic.AtomicInteger();
+        try (var stage = new PredictionSurfaceStage(context, (pos, chunk) -> {
+            built.incrementAndGet();
+            chunk.getSection(chunk.getSectionIndex(32)).setBlockState(15,0,0,
+                    net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+        })) {
+            var page=stage.volumePage(-16,-16);
+            assertSame(page,stage.volumePage(-1,-2));
+            assertEquals(1,built.get());
+            assertNotEquals(ClientColumnSample.NO_BLOCK,page.block(-1,32,-16));
+            for(int z=-16;z<0;z++)for(int x=-16;x<0;x++){
+                var exact=stage.column(x,z);
+                for(int y:new int[]{31,32,33})assertEquals(exact.blockAt(y),page.block(x,y,z));
+            }
+            assertEquals(1,built.get());
+        } finally {context.close();}
+    }
+
     @Test void cancellationDuringChunkBuildLeavesGridUntouched() {
         var context = PredictionNetherDecorationTest.sampler(Biomes.CRIMSON_FOREST, false);
         var current = new AtomicBoolean(true);
@@ -45,12 +65,29 @@ class PredictionSurfaceStageLoopTest {
         }
     }
 
+    @Test void adjacentStrataRetainMaterialOrderAcrossAnAirGap() {
+        PredictionColumnVolume previous = null;
+        for (int x = 0; x < 2; x++) {
+            int lower = x == 0 ? 1 : 2;
+            int upper = 3 - lower;
+            var column = PredictionColumnVolume.sample(8, 24,
+                    y -> y == 17 ? -1 : y < 20 ? lower : upper, id -> 0, previous);
+            assertEquals(lower, column.blockAt(16));
+            assertEquals(ClientColumnSample.NO_BLOCK, column.blockAt(17));
+            assertEquals(lower, column.blockAt(18));
+            assertEquals(upper, column.blockAt(20));
+            previous = column;
+        }
+    }
+
     @Test void repeatedStrataKeepAirGapsAndBlockChangesAcrossColumns() {
         var context = PredictionNetherDecorationTest.sampler(Biomes.CRIMSON_FOREST, false);
+        var built = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.level.chunk.ProtoChunk>();
         var gold = net.minecraft.world.level.block.Blocks.GOLD_BLOCK;
         var glass = net.minecraft.world.level.block.Blocks.GLASS;
         var registry = net.minecraft.core.registries.BuiltInRegistries.BLOCK;
         try (var stage = new PredictionSurfaceStage(context, (pos, chunk) -> {
+            built.set(chunk);
             for (int x = 0; x < 2; x++) for (int y = 8; y < 32; y++) {
                 if (y == 17) continue;
                 var block = (y < 20) == (x == 0) ? gold : glass;
@@ -59,10 +96,15 @@ class PredictionSurfaceStageLoopTest {
         })) {
             for (int x = 0; x < 2; x++) {
                 var column = stage.column(x, 0);
-                assertEquals(registry.getId(x == 0 ? gold : glass), column.blockAt(16));
+                // Nether material rules can replace both test blocks. Extraction must
+                // preserve the finished chunk, including gaps and material changes.
+                assertEquals(0, stage.failures());
                 assertEquals(ClientColumnSample.NO_BLOCK, column.blockAt(17));
-                assertEquals(column.blockAt(16), column.blockAt(18));
-                assertEquals(registry.getId(x == 0 ? glass : gold), column.blockAt(20));
+                for (int y = 7; y <= 32; y++) {
+                    var state = built.get().getBlockState(new net.minecraft.core.BlockPos(x, y, 0));
+                    int expected = state.isAir() ? ClientColumnSample.NO_BLOCK : registry.getId(state.getBlock());
+                    assertEquals(expected, column.blockAt(y), "column " + x + " at y=" + y);
+                }
             }
         } finally {
             context.close();

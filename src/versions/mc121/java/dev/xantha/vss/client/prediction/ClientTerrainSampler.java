@@ -1,5 +1,6 @@
 package dev.xantha.vss.client.prediction;
 
+import it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap;
 import dev.xantha.vss.networking.payloads.WorldgenProfileS2CPayload.DimensionProfile;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.levelgen.DensityFunction;
@@ -50,8 +51,11 @@ public class ClientTerrainSampler implements AutoCloseable {
     private final TerrainFunction customSurface;
     private final ClientSurfaceResolver surfaceMaterials;
     // Preview-only cache: never used by surfaceY, exact materials or decoration.
-    private final ThreadLocal<java.util.LinkedHashMap<Long, Integer>> previewHeights =
-            ThreadLocal.withInitial(() -> new java.util.LinkedHashMap<>(256, .75f, true));
+    private final ThreadLocal<Long2IntLinkedOpenHashMap> previewHeights = ThreadLocal.withInitial(() -> {
+        var cache = new Long2IntLinkedOpenHashMap(256);
+        cache.defaultReturnValue(Integer.MIN_VALUE); // Outside the dimension height range.
+        return cache;
+    });
     // Vanilla allocates one SinglePointContext per density sample. The density
     // march issues dozens of them per column, so reuse one per thread, exactly
     // as NoiseChunk itself is a reusable FunctionContext.
@@ -273,6 +277,8 @@ public class ClientTerrainSampler implements AutoCloseable {
         return profile;
     }
 
+    // Set once before publication, only for an untransformed decoder snapshot.
+    String decodedGeneratorHash;
     final void bindPredictionBackend(String diagnostics, String cacheNamespace) {
         predictionBackend = diagnostics;
         predictionCacheNamespace = cacheNamespace;
@@ -587,6 +593,10 @@ public class ClientTerrainSampler implements AutoCloseable {
         return densityCompilation == null ? "state=unavailable" : densityCompilation.diagnostics();
     }
 
+    java.util.Map<String, Object> compiledClimateStats() {
+        return climateOptimization == null ? java.util.Map.of() : climateOptimization.compiledClimate.snapshot();
+    }
+
     String climateCompilerDiagnostics() {
         return climateOptimization == null ? "state=unavailable" : climateOptimization.diagnostics() + "," + climateOptimization.horizontalDiagnostics();
     }
@@ -684,16 +694,34 @@ public class ClientTerrainSampler implements AutoCloseable {
 
     public ClientColumnSample samplePreview(int x, int z) {
         if (generator == null || biomeSource == null || climate == null) return sampleSurface(x, z);
-        int floor = previewSurfaceY(x, z);
+        return previewColumn(x, z, this::previewSurfaceY, false);
+    }
+
+    // Neither the primary probe nor material-rule neighbours may seed the normal height caches.
+    final ClientColumnSample sampleSparsePreview(int x, int z) {
+        if (customSurface != null || finalDensity == null || generator == null || biomeSource == null || climate == null)
+            return samplePreview(x, z);
+        return previewColumn(x, z, this::uncachedPreviewHeight, true);
+    }
+
+    private int uncachedPreviewHeight(int x, int z) {
+        if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+        return computeDensitySurfaceY(x, z);
+    }
+
+    private ClientColumnSample previewColumn(int x, int z, TerrainFunction heights, boolean sparse) {
+        int floor = heights.surfaceY(x, z);
         boolean empty = floor == floorY;
         var fluidState = generator.generatorSettings().value().defaultFluid();
         int fluid = !empty && floor < seaLevel && !fluidState.getFluidState().isEmpty()
                 ? (lavaOcean ? 2 : 1) : 0;
         int fluidY = fluid == 0 ? floor : seaLevel;
-        var biome = previewBiome(x, floor - 1, z);
+        var biome = sparse ? PredictionBiomeCache.sample(biomeSource, climate, x >> 2, (floor - 1) >> 2, z >> 2)
+                : previewBiome(x, floor - 1, z);
         boolean snow = biome.value().coldEnoughToSnow(new net.minecraft.core.BlockPos(x,
                 fluid == 0 ? floor : fluidY - 1, z));
-        int flags = ClientColumnSample.FLAG_APPROXIMATE | (empty ? ClientColumnSample.FLAG_NO_SURFACE : 0)
+        int flags = ClientColumnSample.FLAG_APPROXIMATE | (sparse ? ClientColumnSample.FLAG_SPARSE_PREVIEW : 0)
+                | (empty ? ClientColumnSample.FLAG_NO_SURFACE : 0)
                 | (snow ? (fluid == 1 ? ClientColumnSample.FLAG_SNOW | ClientColumnSample.FLAG_ICE
                 : ClientColumnSample.FLAG_SNOW) : 0);
         String path = biome.unwrapKey().map(k -> k.identifier().getPath()).orElse("");
@@ -701,7 +729,7 @@ public class ClientTerrainSampler implements AutoCloseable {
                 fluidY, fluid, PredictionMaterialPalette.representativeBlock(path, snow, lavaOcean, false), flags);
         // Bypass overrides that request exact columns/erosion/river correction.
         return empty || surfaceMaterials == null ? sample
-                : surfaceMaterials.resolvePreview(sample, x, z, this::previewSurfaceY);
+                : surfaceMaterials.resolvePreview(sample, x, z, heights);
     }
 
     int previewSurfaceY(int x, int z) {
@@ -710,26 +738,13 @@ public class ClientTerrainSampler implements AutoCloseable {
         if (customSurface != null || finalDensity == null) return surfaceY(x, z);
         long key = (long)x << 32 | z & 0xffffffffL;
         var cache = previewHeights.get();
-        Integer cached = cache.get(key);
-        if (cached != null) return cached;
-        int air = ceilingY + 1, y = ceilingY, floor = floorY;
-        while (true) {
-            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
-            if (solid(x, y, z)) {
-                int solid = y;
-                while (air - solid > 4) {
-                    int middle = solid + (air - solid) / 2;
-                    if (solid(x, middle, z)) solid = middle; else air = middle;
-                }
-                floor = solid + 1;
-                break;
-            }
-            if (y == floorY) break;
-            air = y;
-            y = Math.max(floorY, y - 16);
-        }
-        cache.put(key, floor);
-        while (cache.size() > 4096) cache.remove(cache.keySet().iterator().next());
+        int cached = cache.getAndMoveToLast(key);
+        if (cached != Integer.MIN_VALUE) return cached;
+        // Sparse vertical probes can skip an upper terrain layer and keep a cave floor.
+        // Reuse the initial-density guided solver; preview still skips full surface/decoration work.
+        int floor = densitySurfaceY(x, z);
+        cache.putAndMoveToLast(key, floor);
+        if (cache.size() > 4096) cache.removeFirstInt();
         return floor;
     }
 
@@ -884,10 +899,17 @@ public class ClientTerrainSampler implements AutoCloseable {
     }
 
     private int estimateSurface(int blockX, int blockZ) {
-        // The router now exposes a height-valued function. Testing it as a
-        // density would classify every positive terrain height as solid.
-        return net.minecraft.util.Mth.clamp((int) Math.floor(
-                initialDensity.compute(context(blockX, 0, blockZ))), floorY, ceilingY);
+        int low = floorY;
+        int high = ceilingY + 1;
+        while (high - low > 1) {
+            int mid = low + (high - low) / 2;
+            if (initialDensity.compute(context(blockX, mid, blockZ)) > 0.0D) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        return low;
     }
 
     private boolean solid(int blockX, int y, int blockZ) {

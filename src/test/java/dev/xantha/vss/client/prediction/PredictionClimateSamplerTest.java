@@ -98,4 +98,19 @@ class PredictionClimateSamplerTest {
             throw new UnsupportedOperationException();
         }
     }
+
+    @Test void displacedClimateValuesRequireExactCoordinate() {
+        var rows = new PredictionCompiledClimate.Rows();
+        long k = Long.MIN_VALUE;
+        long collision = k + 1;
+        while (((it.unimi.dsi.fastutil.HashCommon.mix(k) ^ it.unimi.dsi.fastutil.HashCommon.mix(collision)) & 255) != 0) collision++;
+        assertFalse(rows.restore(0, 0L));
+        rows.put(0, k, -3.5);
+        rows.put(0, 0L, 7.0);
+        assertFalse(rows.restore(0, collision));
+        assertTrue(rows.restore(0, k));
+        assertEquals(-3.5, rows.values[0]);
+        assertTrue(rows.restore(0, 0L));
+        assertEquals(7.0, rows.values[0]);
+    }
 }

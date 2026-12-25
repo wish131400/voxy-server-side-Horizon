@@ -11,6 +11,11 @@ import net.minecraft.world.level.block.Block;
 /** Apply tag fixtures through the same pending reload contract as Minecraft. */
 final class PredictionTestTags {
     private PredictionTestTags() { }
+    static Map<TagKey<Block>,List<Holder<Block>>> snapshot() {
+        return BuiltInRegistries.BLOCK.getTags().collect(java.util.stream.Collectors.toMap(
+                pair -> pair.getFirst(), pair -> pair.getSecond().stream().toList()));
+    }
+
     static void bind(Map<TagKey<Block>,List<Holder<Block>>> tags) {
         BuiltInRegistries.BLOCK.resetTags();
         BuiltInRegistries.BLOCK.bindTags(tags);

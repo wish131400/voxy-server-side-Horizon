@@ -15,7 +15,7 @@ import net.minecraft.world.level.storage.LevelResource;
 record PredictionCacheStorage(Path base, Path legacyBase) {
     // Different Minecraft density-router/biome semantics cannot reuse finished
     // records, even if a player opens the same save with another mod version.
-    private static final String FORMAT = "prediction/minecraft-1.21.11/surface-v1";
+    private static final String FORMAT = "prediction/minecraft-" + net.minecraft.SharedConstants.getCurrentVersion().name() + "/surface-v1";
     private static final String WORLD_MARKER = "world.json";
     private static final Object WORLD_LOCK = new Object();
 

@@ -558,7 +558,7 @@ class PredictionVoxyLoadingIntegrationTest {
             var previewMesh=PredictionVoxelData.forVoxy(PredictionVoxySource.build(key,grid,18,4,sampler,
                     PredictionVegetation.Tile.EMPTY,null));
             var preview=new PredictionTileManager.PredictionTile(key,new int[17*17],new int[17*17],
-                    PredictionTileManager.cropMargin(grid,18,17),previewMesh,new PredictionDepthBound(64,64),0,1,16,4);
+                    PredictionGridSampler.cropMargin(grid,18,17),previewMesh,new PredictionDepthBound(64,64),0,1,16,4);
             ((Map<PredictionTileKey,PredictionTileManager.PredictionTile>)field("ready").get(manager)).put(key,preview);
             enqueue(manager,key,false); await(manager);
             var before=manager.readyTiles().iterator().next();
@@ -606,8 +606,12 @@ class PredictionVoxyLoadingIntegrationTest {
             assertTrue(refreshed.data().voxyTile.surfaceComplete(),"Ground refresh must preserve completed plants");
             assertEquals(features,refreshed.data().voxyTile.features());
             assertTrue(refreshed.depthBound().maxY()>=surface.depthBound().maxY());
-            // Actual content invalidation must still remove the old surface.
-            manager.invalidate(-1,-1);
+            // Local edits only revoke plants in edited chunks. Invalidate the full 4x4 tile
+            // to check that none of the original features survive a full replacement.
+            long[] columns = new long[16];
+            for (int i = 0; i < columns.length; i++)
+                columns[i] = ((long) (i / 4 - 4) << 32) | ((i % 4 - 4) & 0xffffffffL);
+            manager.invalidate(columns);
             enqueue(manager,key,false); await(manager);
             assertFalse(manager.readyTiles().iterator().next().data().voxyTile.surfaceComplete());
             assertTrue(manager.readyTiles().iterator().next().data().voxyTile.features().isEmpty());
@@ -684,7 +688,7 @@ class PredictionVoxyLoadingIntegrationTest {
     }
 
     private static PredictionSchedulePreparation.Input scheduleInput(PredictionTileManager manager,PredictionTileKey key) throws Exception {
-        return new PredictionSchedulePreparation.Input(manager.layout(),null,null,0,80,0,.01,-64,320,0,List.of(key),
+        return new PredictionSchedulePreparation.Input(PredictionNearPreload.OFF,manager.layout(),null,null,0,80,0,.01,-64,320,0,List.of(key),
                 manager.renderSnapshot(),Set.of(key),Set.of(key),Set.copyOf((Set<PredictionTileKey>)field("surfaceReady").get(manager)),
                 Set.of(),java.util.Set.of(),Set.of(),Set.of(),Map.of(key,32),Map.of(key,32),Map.of(),Map.of(),PredictionMediumCoverage.EMPTY,
                 false,false,false,false,Map.of(),Set.of(),Set.of(),Collections.nCopies(manager.layout().levelCount(),32),null,
@@ -744,8 +748,24 @@ class PredictionVoxyLoadingIntegrationTest {
                 assertEquals(generated,calls.get(),"Resource changes must not replay vegetation generation");
                 assertTrue(tile.data().voxyTile.surfaceComplete());assertEquals(0,manager.pendingCount());
             }
-            ClientPredictionState.tagsChanged();
-            assertFalse(manager.hasReadyTiles());
+            // A duplicate packet must retain the resident tile. Simulate a different
+            // previous tag set for the second notification, including on warm reentry.
+            var observed = ClientPredictionState.class.getDeclaredField("observedBlockTags");
+            observed.setAccessible(true);
+            var previous = observed.get(null);
+            try {
+                byte[] current = PredictionVoxelCache.currentTagIdentity();
+                observed.set(null, current);
+                ClientPredictionState.tagsChanged();
+                assertSame(tile, manager.renderSnapshot().tiles().get(tile.key()));
+                byte[] different = current.clone();
+                different[0] ^= 1;
+                observed.set(null, different);
+                ClientPredictionState.tagsChanged();
+                assertFalse(manager.hasReadyTiles());
+            } finally {
+                observed.set(null, previous);
+            }
             long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
             while((int)source.diagnostics().get("voxelTiles")!=0 && System.nanoTime()<until)Thread.sleep(1);
             assertEquals(0,source.diagnostics().get("voxelTiles"));assertNull(source.section(pos,mapper));

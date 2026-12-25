@@ -25,7 +25,7 @@ class PredictionBiomeReplayTest {
         var key=ResourceKey.create(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST,Level.OVERWORLD.identifier());
         var preset=lookup.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(key);
         var generator=new NoiseBasedChunkGenerator(MultiNoiseBiomeSource.createFromPreset(preset),settings);
-        var random=RandomState.create(settings.value(),lookup.lookupOrThrow(Registries.NOISE),42);
+        var random=dev.xantha.vss.testutil.NoiseFixtures.create(lookup,settings.value(),42);
         var profile=new DimensionProfile(Level.OVERWORLD.identifier(),42,-64,384,"noise","minecraft:overworld",1);
         return new ClientTerrainSampler(42,profile,generator,random,LevelHeightAccessor.create(-64,384),63,null,PredictionNetherDecorationTest.access);
     }
@@ -163,7 +163,7 @@ class PredictionBiomeReplayTest {
         var captured = new AtomicReference<ProtoChunk>();
         try (var context = context(); var stage = stage(context, captured)) {
             var source = (MultiNoiseBiomeSource) context.biomeSourceContext();
-            var climate = context.randomStateContext().sampler();
+            var climate = dev.xantha.vss.testutil.NoiseFixtures.climate(context.randomStateContext());
             var parameters = MultiNoiseBiomeSource.class.getDeclaredMethod("parameters");
             parameters.setAccessible(true);
             var list = (Climate.ParameterList<Holder<Biome>>) parameters.invoke(source);
@@ -177,9 +177,10 @@ class PredictionBiomeReplayTest {
             assertEquals(best, nearest.get(Biomes.OCEAN));
             assertEquals(best, nearest.get(Biomes.RIVER));
             var outcomes = new java.util.HashSet<ResourceKey<Biome>>();
+            var resolver = dev.xantha.vss.testutil.NoiseFixtures.resolver(source, climate);
             for (int offset = -64; offset <= 64; offset++) {
-                source.getNoiseBiome(x+offset,y,z,climate);
-                outcomes.add(source.getNoiseBiome(x,y,z,climate).unwrapKey().orElseThrow());
+                resolver.at(x+offset,y,z);
+                outcomes.add(resolver.at(x,y,z).unwrapKey().orElseThrow());
             }
             assertEquals(target, climate.sample(x,y,z));
             assertEquals(java.util.Set.of(Biomes.OCEAN, Biomes.RIVER), outcomes);

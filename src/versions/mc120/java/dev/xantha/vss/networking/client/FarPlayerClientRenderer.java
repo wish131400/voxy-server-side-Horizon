@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import dev.xantha.vss.compat.CuriosCompat;
 import dev.xantha.vss.common.VSSConstants;
 import dev.xantha.vss.common.VSSLogger;
+import dev.xantha.vss.networking.FarMountPolicy;
 import dev.xantha.vss.networking.payloads.FarPlayersS2CPayload;
 import io.netty.buffer.Unpooled;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -22,7 +23,6 @@ import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.client.resources.DefaultPlayerSkin;
@@ -224,15 +224,6 @@ public final class FarPlayerClientRenderer {
         }
     }
 
-    private static boolean hasVanillaPlayer(ClientLevel level, UUID uuid, int vssEntityId) {
-        for (AbstractClientPlayer player : level.players()) {
-            if (uuid.equals(player.getUUID()) && player.getId() != vssEntityId) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private static int farPlayerEntityId(UUID uuid) {
         return ENTITY_ID_BASE + (uuid.hashCode() & 0x0FFFFFFF);
     }
@@ -411,6 +402,7 @@ public final class FarPlayerClientRenderer {
         private FarPlayersS2CPayload.Entry lastEntry;
         private boolean levelResetRequested;
         private boolean removalRequested;
+        private boolean nativeSeat;
 
         private FarPlayerState(FarPlayersS2CPayload.Entry entry) {
             this.uuid = entry.uuid();
@@ -452,6 +444,7 @@ public final class FarPlayerClientRenderer {
             }
 
             lastEntry = entry;
+            nativeSeat = FarMountPolicy.hasNativeSeat(entry.vehicles());
             lastSeenNanos = now;
         }
 
@@ -469,18 +462,17 @@ public final class FarPlayerClientRenderer {
             if (level != currentLevel) {
                 return true;
             }
-            return hasVanillaPlayer(currentLevel, uuid, entityId)
-                    && isInsideVanillaHandoffRange(localPlayer);
+            return shouldUseVanillaPlayer(currentLevel, localPlayer);
         }
 
-        private void ensureEntityState(ClientLevel currentLevel) {
+        private void ensureEntityState(ClientLevel currentLevel, boolean useVanilla) {
             if (level != currentLevel) {
                 removeAll();
                 level = currentLevel;
                 player = null;
             }
 
-            if (isInsideVanillaHandoffRange(currentLevel)) {
+            if (useVanilla) {
                 removePlayerEntity();
                 return;
             }
@@ -503,12 +495,13 @@ public final class FarPlayerClientRenderer {
             if (lastEntry == null) {
                 return;
             }
-            if (isInsideVanillaHandoffRange(currentLevel) && !hasNorthstarRocket(lastEntry.vehicles())) {
+            boolean useVanilla = shouldUseVanillaPlayer(currentLevel, Minecraft.getInstance().player);
+            if (useVanilla && !hasNorthstarRocket(lastEntry.vehicles())) {
                 removeAll();
                 return;
             }
 
-            ensureEntityState(currentLevel);
+            ensureEntityState(currentLevel, useVanilla);
             updateVehicles(currentLevel, lastEntry.vehicles(), now, updatedVehicles);
             syncVehiclePassengerState();
             applyStateFlags(lastEntry);
@@ -585,17 +578,13 @@ public final class FarPlayerClientRenderer {
             }
         }
 
-        private boolean isInsideVanillaHandoffRange(ClientLevel currentLevel) {
-            LocalPlayer localPlayer = Minecraft.getInstance().player;
-            if (localPlayer == null || !hasVanillaPlayer(currentLevel, uuid, entityId)) {
+        private boolean shouldUseVanillaPlayer(ClientLevel currentLevel, LocalPlayer localPlayer) {
+            if (localPlayer == null) {
                 return false;
             }
-            return isInsideVanillaHandoffRange(localPlayer);
-        }
-
-        private boolean isInsideVanillaHandoffRange(LocalPlayer localPlayer) {
-            return horizontalDistanceSqr(localPlayer.getX(), localPlayer.getZ(), targetX, targetZ) <= VANILLA_HANDOFF_RELEASE_DISTANCE_SQR
+            boolean close = horizontalDistanceSqr(localPlayer.getX(), localPlayer.getZ(), targetX, targetZ) <= VANILLA_HANDOFF_RELEASE_DISTANCE_SQR
                     && Math.abs(localPlayer.getY() - targetY) <= VANILLA_HANDOFF_RELEASE_VERTICAL_BLOCKS;
+            return FarPlayerHandoff.preferTracked(currentLevel, uuid, entityId, close, nativeSeat);
         }
 
         private boolean hasNorthstarRocket(FarPlayersS2CPayload.VehicleSnapshot[] snapshots) {
@@ -890,7 +879,9 @@ public final class FarPlayerClientRenderer {
                 FarPlayersS2CPayload.VehicleSnapshot[] snapshots,
                 long now,
                 Set<FarVehicleState> updatedVehicles) {
-            if (snapshots == null || snapshots.length == 0) {
+            // Legacy servers can still send Pokemon mounts. Replay only the
+            // rider's coordinates and release any previously attached vehicle.
+            if (nativeSeat || snapshots == null || snapshots.length == 0) {
                 removeVehicles();
                 return;
             }

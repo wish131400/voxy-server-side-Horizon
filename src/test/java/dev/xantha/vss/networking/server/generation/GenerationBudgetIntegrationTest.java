@@ -299,7 +299,7 @@ class GenerationBudgetIntegrationTest {
     void radiusExpiryClearsRequestAndSendsOneRetryableResponse() throws Exception {
         try (Fixture f = new Fixture(); var network = mockStatic(VSSNetworking.class)) {
             PlayerRequestState state = new PlayerRequestState();
-            long pos = ChunkPos.asLong(16, 16);
+            long pos = (16L << 32) | 16L; // Chunk (16,16); ChunkPos packing API differs on 26.x.
             assertTrue(state.beginRequest(1, Level.OVERWORLD, pos));
             ServerPlayer moved = f.queueLivePlayer(state);
             when(moved.getBlockX()).thenReturn(-1);

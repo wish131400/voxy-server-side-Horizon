@@ -1,14 +1,14 @@
 {
   "schema": 1,
-  "commit": "d3efa67807f073370fcc33d42ec5353c8c7a7e89",
+  "commit": "a5e14581564239915eea9e2174a7193699529c13",
   "workingTreeModified": true,
   "buildKind": "local-cross",
-  "sourceSha256": "5e56c11be051a4bff6b258183156b2d6d385f00c64fb17588571bec3f59a83c1",
+  "sourceSha256": "38b9d43e316f6d588f2829aa5be4ded8f6e327c430be2c8a6cb106830ec42ff2",
   "libraries": {
-    "windows-x86_64/vss_native_core.dll": "c2942f2bf9edb6b1980fec596fa819d6d18862b98ccc1cc7a5157add3885d039",
-    "linux-x86_64/libvss_native_core.so": "5d07a7359ca1977e703abf9b4de4aa4bc0bb29667d848f6fcb0ed0d31cfe7f05",
-    "linux-aarch64/libvss_native_core.so": "e45aa73f10feb0eeb76e1aaabf6da0f7109d7dbf492271404d3c887d80ffdaf1",
-    "macos-x86_64/libvss_native_core.dylib": "04ff07b2fa56631ee1cd505edcb5d9f8118ffafb927fd9faef582da4c92d91d0",
-    "macos-aarch64/libvss_native_core.dylib": "b860361b3bc88614cd08d6144539fd07387e578b7c96402ee07ca58588cfdcdc"
+    "linux-aarch64/libvss_native_core.so": "35fb7dfaddf5260a5e009f5af1eed204bf0f4cb97665eb2ba2310fa7a865e3e3",
+    "linux-x86_64/libvss_native_core.so": "adec5cf752c40218e2de86ecd161e22f3cd1d926be9c45152bea5adb95ae8cc5",
+    "macos-aarch64/libvss_native_core.dylib": "673f15826f55a3a39bc1e5c3421ff0891a7ac3397c582fe9ad3a9075dcbf62b5",
+    "macos-x86_64/libvss_native_core.dylib": "db0efd98b347593f87652a2a65439f3b603f24c33e9c9185ed860a7f3b2a60f4",
+    "windows-x86_64/vss_native_core.dll": "f2c06e7c10b55ddb392789d69c4619df098e54ebbf61d000258058552898ceaa"
   }
 }

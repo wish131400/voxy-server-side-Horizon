@@ -73,10 +73,11 @@ class JavaPreviewSamplingTest {
             assertArrayEquals(grid,disk.readTerrain(lease,16));
         }
         var tileSamples = new ClientColumnSample[9]; Arrays.fill(tileSamples,preview);
-        var tile = new PredictionTileManager.PredictionTile(null,new int[0],new int[0],tileSamples,null,
+        var tile = new PredictionTileManager.PredictionTile(null,new int[0],new int[0],tileSamples,
+                org.mockito.Mockito.mock(PredictionVoxelData.class),
                 new PredictionDepthBound(0,320),0,1,2,32);
-        assertNull(PredictionTileManager.retainedSample(tile,1,1,16,false));
-        assertSame(preview,PredictionTileManager.retainedSample(tile,1,1,16,true));
+        assertNull(PredictionGridSampler.retainedSample(tile,1,1,16,false));
+        assertSame(preview,PredictionGridSampler.retainedSample(tile,1,1,16,true));
         var exact = column.sampleSurface(-17,31);
         assertFalse(exact.approximate());
         assertEquals(new MinecraftColumnTerrainSampler(sampler(doc,42)).sampleSurface(-17,31),exact);

@@ -7,6 +7,7 @@ import dev.xantha.vss.networking.server.compat.NorthstarRocketCompat;
 import dev.xantha.vss.common.VSSLogger;
 import dev.xantha.vss.config.VSSServerConfig;
 import dev.xantha.vss.networking.VSSNetworking;
+import dev.xantha.vss.networking.FarMountPolicy;
 import dev.xantha.vss.networking.payloads.FarPlayersS2CPayload;
 import io.netty.buffer.Unpooled;
 import java.util.HashMap;
@@ -178,9 +179,9 @@ public final class FarPlayerBroadcaster {
         return snapshot;
     }
 
-    private record PlayerSpatialIndex(Map<Identifier, Map<Long, List<ServerPlayer>>> buckets) {
+    private record PlayerSpatialIndex(Map<Identifier, PlayerBuckets<ServerPlayer>> buckets) {
         static PlayerSpatialIndex build(List<ServerPlayer> players) {
-            Map<Identifier, Map<Long, List<ServerPlayer>>> buckets = new HashMap<>();
+            Map<Identifier, PlayerBuckets<ServerPlayer>> buckets = new HashMap<>();
             for (ServerPlayer player : players) {
                 if (player.isSpectator()) {
                     continue;
@@ -188,19 +189,17 @@ public final class FarPlayerBroadcaster {
                 Identifier dimension = player.level().dimension().identifier();
                 int chunkX = player.getBlockX() >> 4;
                 int chunkZ = player.getBlockZ() >> 4;
-                long bucketKey = bucketKey(
+                long bucketKey = PlayerBuckets.key(
                         Math.floorDiv(chunkX, FAR_PLAYER_BUCKET_CHUNKS),
                         Math.floorDiv(chunkZ, FAR_PLAYER_BUCKET_CHUNKS));
-                buckets.computeIfAbsent(dimension, ignored -> new HashMap<>())
-                        .computeIfAbsent(bucketKey, ignored -> new ArrayList<>())
-                        .add(player);
+                buckets.computeIfAbsent(dimension, ignored -> new PlayerBuckets<>()).add(bucketKey, player);
             }
             return new PlayerSpatialIndex(buckets);
         }
 
         List<ServerPlayer> candidates(ServerPlayer viewer, int lodDistanceChunks) {
-            Map<Long, List<ServerPlayer>> dimensionBuckets = buckets.get(viewer.level().dimension().identifier());
-            if (dimensionBuckets == null || dimensionBuckets.isEmpty()) {
+            PlayerBuckets<ServerPlayer> dimensionBuckets = buckets.get(viewer.level().dimension().identifier());
+            if (dimensionBuckets == null) {
                 return List.of();
             }
 
@@ -210,20 +209,7 @@ public final class FarPlayerBroadcaster {
             int maxBucketX = Math.floorDiv(viewerCx + lodDistanceChunks, FAR_PLAYER_BUCKET_CHUNKS);
             int minBucketZ = Math.floorDiv(viewerCz - lodDistanceChunks, FAR_PLAYER_BUCKET_CHUNKS);
             int maxBucketZ = Math.floorDiv(viewerCz + lodDistanceChunks, FAR_PLAYER_BUCKET_CHUNKS);
-            ArrayList<ServerPlayer> candidates = new ArrayList<>();
-            for (int bucketX = minBucketX; bucketX <= maxBucketX; bucketX++) {
-                for (int bucketZ = minBucketZ; bucketZ <= maxBucketZ; bucketZ++) {
-                    List<ServerPlayer> bucket = dimensionBuckets.get(bucketKey(bucketX, bucketZ));
-                    if (bucket != null) {
-                        candidates.addAll(bucket);
-                    }
-                }
-            }
-            return candidates;
-        }
-
-        private static long bucketKey(int bucketX, int bucketZ) {
-            return ((long) bucketX << 32) ^ (bucketZ & 0xFFFF_FFFFL);
+            return dimensionBuckets.candidates(minBucketX, maxBucketX, minBucketZ, maxBucketZ);
         }
     }
 
@@ -586,6 +572,11 @@ public final class FarPlayerBroadcaster {
                 && !vehicle.isRemoved()
                 && chain.size() < VSSConstants.MAX_FAR_VEHICLE_PARENT_DEPTH
                 && seen.add(vehicle)) {
+            // Older clients force-attach their proxy to every vehicle we send.
+            // Keep the rider's pose, but never send a partial native seat chain.
+            if (FarMountPolicy.requiresNativeSeat(BuiltInRegistries.ENTITY_TYPE.getKey(vehicle.getType()))) {
+                return List.of();
+            }
             chain.add(vehicle);
             vehicle = vehicle.getVehicle();
         }

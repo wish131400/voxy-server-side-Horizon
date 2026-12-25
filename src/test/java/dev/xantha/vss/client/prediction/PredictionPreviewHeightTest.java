@@ -28,7 +28,8 @@ class PredictionPreviewHeightTest {
         var y = DensityFunctions.yClampedGradient(-64,320,-64,320);
         var density = DensityFunctions.rangeChoice(y,216,219,DensityFunctions.constant(1),
                 DensityFunctions.rangeChoice(y,-64,156,DensityFunctions.constant(1),DensityFunctions.constant(-1)));
-        try (var sampler = sampler(density,DensityFunctions.yClampedGradient(-1,1,216,218))) {
+        // Older routers search for a density zero near 217. Newer routers read height at y=0.
+        try (var sampler = sampler(density,DensityFunctions.yClampedGradient(200,234,217,-217))) {
             for (int[] pos : new int[][]{{703,1727},{704,1728},{-1,-1}}) {
                 assertEquals(219,sampler.surfaceY(pos[0],pos[1]));
                 assertEquals(219,sampler.previewSurfaceY(pos[0],pos[1]));

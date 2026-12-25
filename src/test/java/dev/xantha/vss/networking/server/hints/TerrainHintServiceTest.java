@@ -54,13 +54,12 @@ class TerrainHintServiceTest {
         assertTrue(player.supportsTerrainBatches());
     }
     @Test void outerV2NeverTouchesSharedSamplesOrPacketCache() throws Exception {
-        var lookup = net.minecraft.data.registries.VanillaRegistries.createLookup();
+        var lookup = dev.xantha.vss.testutil.NoiseFixtures.lookup();
         var biome = lookup.lookupOrThrow(net.minecraft.core.registries.Registries.BIOME)
                 .getOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS);
         var settings = lookup.lookupOrThrow(net.minecraft.core.registries.Registries.NOISE_SETTINGS)
                 .getOrThrow(net.minecraft.world.level.levelgen.NoiseGeneratorSettings.OVERWORLD);
-        var random = net.minecraft.world.level.levelgen.RandomState.create(settings.value(),
-                lookup.lookupOrThrow(net.minecraft.core.registries.Registries.NOISE), 42);
+        var random = dev.xantha.vss.testutil.NoiseFixtures.create(lookup, settings.value(), 42);
         var gen = new net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator(
                 new net.minecraft.world.level.biome.FixedBiomeSource(biome), settings);
         var heights = net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);
@@ -92,13 +91,12 @@ class TerrainHintServiceTest {
     }
 
     @Test void noiseOnlyEstimateUsesNoWorldAndReturnsBiomeAnchor() throws Exception {
-        var lookup = net.minecraft.data.registries.VanillaRegistries.createLookup();
+        var lookup = dev.xantha.vss.testutil.NoiseFixtures.lookup();
         var biome = lookup.lookupOrThrow(net.minecraft.core.registries.Registries.BIOME)
                 .getOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS);
         var settings = lookup.lookupOrThrow(net.minecraft.core.registries.Registries.NOISE_SETTINGS)
                 .getOrThrow(net.minecraft.world.level.levelgen.NoiseGeneratorSettings.OVERWORLD);
-        var random = net.minecraft.world.level.levelgen.RandomState.create(settings.value(),
-                lookup.lookupOrThrow(net.minecraft.core.registries.Registries.NOISE), 42);
+        var random = dev.xantha.vss.testutil.NoiseFixtures.create(lookup, settings.value(), 42);
         var gen = new net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator(
                 new net.minecraft.world.level.biome.FixedBiomeSource(biome), settings);
         var heights = net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);
@@ -132,13 +130,12 @@ class TerrainHintServiceTest {
         assertEquals(0x8001, index.get(key).sampled);
     }
     @Test void completeForecastPageSurvivesSlicingAndSecondPlayerReusesEveryPoint() throws Exception {
-        var lookup = net.minecraft.data.registries.VanillaRegistries.createLookup();
+        var lookup = dev.xantha.vss.testutil.NoiseFixtures.lookup();
         var biome = lookup.lookupOrThrow(net.minecraft.core.registries.Registries.BIOME)
                 .getOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS);
         var settings = lookup.lookupOrThrow(net.minecraft.core.registries.Registries.NOISE_SETTINGS)
                 .getOrThrow(net.minecraft.world.level.levelgen.NoiseGeneratorSettings.OVERWORLD);
-        var random = net.minecraft.world.level.levelgen.RandomState.create(settings.value(),
-                lookup.lookupOrThrow(net.minecraft.core.registries.Registries.NOISE), 42);
+        var random = dev.xantha.vss.testutil.NoiseFixtures.create(lookup, settings.value(), 42);
         var gen = new net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator(
                 new net.minecraft.world.level.biome.FixedBiomeSource(biome), settings);
         var heights = net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);

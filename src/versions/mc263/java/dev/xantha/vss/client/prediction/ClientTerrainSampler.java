@@ -1,5 +1,6 @@
 package dev.xantha.vss.client.prediction;
 
+import it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap;
 import dev.xantha.vss.networking.payloads.WorldgenProfileS2CPayload.DimensionProfile;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.levelgen.densityfunction.DensitySampler;
@@ -51,8 +52,11 @@ public class ClientTerrainSampler implements AutoCloseable {
     private final TerrainFunction customSurface;
     private final ClientSurfaceResolver surfaceMaterials;
     // Preview-only cache: never used by surfaceY, exact materials or decoration.
-    private final ThreadLocal<java.util.LinkedHashMap<Long, Integer>> previewHeights =
-            ThreadLocal.withInitial(() -> new java.util.LinkedHashMap<>(256, .75f, true));
+    private final ThreadLocal<Long2IntLinkedOpenHashMap> previewHeights = ThreadLocal.withInitial(() -> {
+        var cache = new Long2IntLinkedOpenHashMap(256);
+        cache.defaultReturnValue(Integer.MIN_VALUE); // Outside the dimension height range.
+        return cache;
+    });
     private volatile PredictionBiomeCache previewBiomes;
     private boolean cacheExactHeights;
     private final ThreadLocal<PredictionHeightCache> exactHeights = ThreadLocal.withInitial(PredictionHeightCache::new);
@@ -263,6 +267,8 @@ public class ClientTerrainSampler implements AutoCloseable {
         return profile;
     }
 
+    // Set once before publication, only for an untransformed decoder snapshot.
+    String decodedGeneratorHash;
     final void bindPredictionBackend(String diagnostics, String cacheNamespace) {
         predictionBackend = diagnostics;
         predictionCacheNamespace = cacheNamespace;
@@ -713,26 +719,13 @@ public class ClientTerrainSampler implements AutoCloseable {
         if (customSurface != null || finalDensity == null) return surfaceY(x, z);
         long key = (long)x << 32 | z & 0xffffffffL;
         var cache = previewHeights.get();
-        Integer cached = cache.get(key);
-        if (cached != null) return cached;
-        int air = ceilingY + 1, y = ceilingY, floor = floorY;
-        while (true) {
-            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
-            if (solid(x, y, z)) {
-                int solid = y;
-                while (air - solid > 4) {
-                    int middle = solid + (air - solid) / 2;
-                    if (solid(x, middle, z)) solid = middle; else air = middle;
-                }
-                floor = solid + 1;
-                break;
-            }
-            if (y == floorY) break;
-            air = y;
-            y = Math.max(floorY, y - 16);
-        }
-        cache.put(key, floor);
-        while (cache.size() > 4096) cache.remove(cache.keySet().iterator().next());
+        int cached = cache.getAndMoveToLast(key);
+        if (cached != Integer.MIN_VALUE) return cached;
+        // Sparse vertical probes can skip an upper terrain layer and keep a cave floor.
+        // Reuse the initial-density guided solver; preview still skips full surface/decoration work.
+        int floor = densitySurfaceY(x, z);
+        cache.putAndMoveToLast(key, floor);
+        if (cache.size() > 4096) cache.removeFirstInt();
         return floor;
     }
 

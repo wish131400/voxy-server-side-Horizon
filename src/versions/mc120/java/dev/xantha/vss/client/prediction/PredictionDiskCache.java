@@ -46,6 +46,7 @@ final class PredictionDiskCache implements AutoCloseable {
         PredictionVoxelStorage voxels;
         final Set<Key> migrations = new HashSet<>();
         boolean maintenanceQueued;
+        long maintenanceRetryAt;
         final Map<Key, Entry> active = new HashMap<>();
         final Map<Key, Long> invalidations = new HashMap<>();
         // Surface settings are namespaces, not dependencies. One source coordinate
@@ -97,6 +98,19 @@ final class PredictionDiskCache implements AutoCloseable {
     // from "file present but rejected" (a fingerprint or format bug). These
     // split the same misses so a low hit rate can be explained rather than
     // guessed at.
+    private final LongAdder voxelSettingsMiss = new LongAdder(), voxelIdentityMiss = new LongAdder();
+    private final LongAdder voxelRequests = new LongAdder(), voxelCommits = new LongAdder(),
+            voxelFailures = new LongAdder(), voxelHits = new LongAdder(), sqliteFailures = new LongAdder(),
+            voxelBytesRead = new LongAdder(), voxelBytesWritten = new LongAdder(), voxelRejected = new LongAdder();
+    private final java.util.concurrent.atomic.AtomicBoolean warnedStorage = new java.util.concurrent.atomic.AtomicBoolean();
+
+    Map<String, Object> voxelStorageStats() {
+        return Map.of("backend", shared.voxels.canWrite() ? "sqlite" : shared.voxels.regionOnly() ? "isolated-region" : "region",
+                "requests", voxelRequests.sum(), "commits", voxelCommits.sum(), "writeErrors", voxelFailures.sum(),
+                "sqliteWriteErrors", sqliteFailures.sum(), "readHits", voxelHits.sum(), "decodeRejected", Map.of("settings", voxelSettingsMiss.sum(), "identity", voxelIdentityMiss.sum(), "invalid", voxelRejected.sum()),
+                "payloadBytesRead", voxelBytesRead.sum(), "payloadBytesWritten", voxelBytesWritten.sum(), "cacheErrors", errors.sum());
+    }
+
     private final LongAdder missAbsent = new LongAdder(), missStale = new LongAdder(),
             missCorrupt = new LongAdder(), missIdentity = new LongAdder(), missRaced = new LongAdder();
     private final Map<String, BlockState> decodedStates = new LinkedHashMap<>(64, .75F, true);
@@ -306,7 +320,7 @@ final class PredictionDiskCache implements AutoCloseable {
         try {
             if (header != null) try (var input = new DataInputStream(new ByteArrayInputStream(header))) {
                 int magic=input.readInt(), version=input.readInt();
-                if (magic == MAGIC && (version == PredictionVoxelCache.VERSION || version == 11 || version == 10)
+                if (magic == MAGIC && (PredictionVoxelCache.templateVersion(version) || version == PredictionVoxelCache.VERSION || version == 11 || version == 10)
                         && input.readLong() == fingerprint && input.readInt() == 4
                         && input.readInt() == key.x && input.readInt() == key.z && input.readInt() == key.detail) {
                     int axis = input.readInt();
@@ -319,12 +333,20 @@ final class PredictionDiskCache implements AutoCloseable {
 
     PredictionVoxelCache.Data readVoxels(Lease lease, PredictionTileManager.PredictionTileKey key,
                                         int settings, byte[] identity) {
+        return readVoxels(lease,key,settings,identity,false);
+    }
+
+    PredictionVoxelCache.Data readVoxels(Lease lease, PredictionTileManager.PredictionTileKey key,
+                                        int settings, byte[] identity, boolean templatesOnly) {
         VoxelWrite observed;
         synchronized(shared){observed=voxelWrites.get(lease.key);}
+        // Track the actual stored quality and digest, not a terrain-only view requested
+        // by a reader. Otherwise a later checkpoint can overwrite the complete record.
         var data = read(lease, (input, version) -> PredictionVoxelCache.read(input,key,settings,identity,templateIdentity,this,version));
         synchronized (shared) {
             if(!lease.valid())return null;
             if (data != null) {
+                voxelHits.increment();
                 rememberVoxelIdentity(lease.key,settings,identity);
                 rememberWriteColumns(lease.key,PredictionVoxelCache.quality(data));
                 var namespace=new VoxelIdentity(settings,java.util.HexFormat.of().formatHex(identity));
@@ -334,7 +356,7 @@ final class PredictionDiskCache implements AutoCloseable {
                 voxelWrites.remove(lease.key,observed);
             }
         }
-        return data;
+        return data == null ? null : data.forMode(templatesOnly);
     }
 
     CompletableFuture<Boolean> writeVoxelsLater(Lease lease, PredictionTileManager.PredictionTile tile,
@@ -343,6 +365,7 @@ final class PredictionDiskCache implements AutoCloseable {
     }
     CompletableFuture<Boolean> writeVoxelsLater(Lease lease, PredictionTileManager.PredictionTile tile,
                                                 int settings, byte[] identity, java.util.function.BooleanSupplier current) {
+        voxelRequests.increment();
         var voxels = tile.data().voxyTile;
         if (voxels.features().size() > PredictionVoxelCache.MAX_FEATURES) return CompletableFuture.completedFuture(false);
         long bytes = tile.retainedHeapBytes();
@@ -365,7 +388,7 @@ final class PredictionDiskCache implements AutoCloseable {
                     ? PredictionSurfaceRefinement.checkpointColumns(gridColumns) * 2 : 0;
             var result = defer(lease, bytes, quality, stride, checkpointAdvance, () -> {
                 var snapshot = PredictionVoxelCache.Data.snapshot(tile);
-                return new PendingWrite(retain(lease),PredictionVoxelCache.VERSION,
+                return new PendingWrite(retain(lease),snapshot.completedTemplates() ? PredictionVoxelCache.TEMPLATE_VERSION : PredictionVoxelCache.VERSION,
                         output -> PredictionVoxelCache.writeAndDigest(output,snapshot,settings,identity,templateIdentity,this,tile.data()),bytes);
             });
             var stamp=new VoxelWrite(namespace,digest,tile,result);
@@ -425,12 +448,13 @@ final class PredictionDiskCache implements AutoCloseable {
             if (shared.regions == null) shared.regions = new PredictionRegionStorage(this.root, shared.voxels.regionOnly());
             shared.active.values().forEach(entry -> entry.valid = false);
             shared.active.clear();
+            maintenanceAtOpen = shared.regions.compactionStats();
             shared.owner = this;
         }
         // Inspect existing regions after the initial world load, without adding to login latency.
         COMPACTIONS.schedule(() -> {
-            if (closed || shared.owner != this) return;
-            try { shared.regions.discoverMaintenance(); }
+            if (!maintenanceCurrent()) return;
+            try { shared.regions.discoverMaintenance(this::maintenanceCurrent, this::error); }
             catch (IOException | RuntimeException failure) { error(failure); }
             scheduleMaintenance();
         }, 30, TimeUnit.SECONDS);
@@ -487,7 +511,8 @@ final class PredictionDiskCache implements AutoCloseable {
 
     TerrainData readTerrainData(Lease lease, int count) {
         TerrainData data = read(lease, (input, version) -> decodeTerrain(input, version, count));
-        if (data != null && Arrays.stream(data.samples()).anyMatch(ClientColumnSample::cityGround)) {
+        if (data != null && Arrays.stream(data.samples()).anyMatch(sample ->
+                sample.cityGround() || PredictionCaptureGround.obsolete(sample))) {
             // Only contaminated terrain is rebuilt; captures and decoration
             // records stay intact. Do not let its old fine grid block repair.
             synchronized (shared) { terrainWriteColumns.remove(lease.key); }
@@ -537,7 +562,7 @@ final class PredictionDiskCache implements AutoCloseable {
                     intervals[r + 2] = palette[index(input.readInt(), palette.length)];
                     intervals[r + 3] = input.readUnsignedByte();
                 }
-                volume = new PredictionColumnVolume(intervals);
+                volume = PredictionColumnVolume.takeDecoded(intervals);
             }
             samples[i] = new ClientColumnSample(y, fluidY, biome, top, structure, tree, density, height, fluid, flags,
                     ground, under, deep, bottom, lowerTop, lowerBottom, floor, volume);
@@ -806,6 +831,10 @@ final class PredictionDiskCache implements AutoCloseable {
                     var bytes = new ByteArrayOutputStream();
                     encode(write.lease, write.version, write.encoder, bytes);
                     committed = commitVoxel(write.lease, bytes.toByteArray());
+                    if (committed) {
+                        voxelCommits.increment();
+                        voxelBytesWritten.add(bytes.size());
+                    }
                 } else temporary = encodeTemporary(write.lease, write.version, write.encoder);
             }
             finally { deferredEncodeNanos.add(System.nanoTime() - started); }
@@ -816,8 +845,13 @@ final class PredictionDiskCache implements AutoCloseable {
                         rememberWriteColumns(key, write.quality);
                 }
             }
-        } catch (IOException | RuntimeException failure) { error(failure); }
-        finally {
+        } catch (IOException | RuntimeException failure) {
+            if (key.kind == 4) {
+                voxelFailures.increment();
+                warnStorage("VSS prediction voxel write failed; some tiles may need regeneration");
+            }
+            error(failure);
+        } finally {
             deleteTemporary(temporary);
             synchronized (pendingLock) {
                 activeWrite = null;
@@ -877,7 +911,7 @@ final class PredictionDiskCache implements AutoCloseable {
             if (input.readInt() != MAGIC) { missCorrupt.increment(); throw new IOException("cache magic mismatch"); }
             int version=input.readInt();
             boolean templateRecord = (lease.key.kind == 1 || lease.key.kind == 2) && templateIdentity != null;
-            boolean validVersion = lease.key.kind == 4 ? version == PredictionVoxelCache.VERSION || version == 11 || version == 10
+            boolean validVersion = lease.key.kind == 4 ? PredictionVoxelCache.templateVersion(version) || version == PredictionVoxelCache.VERSION || version == 11 || version == 10
                     : templateRecord ? version == 7 || version == 8
                     : version == schema(lease.key) || lease.key.kind == 3 && version == 6 || version == 5 || version == 4 || version == 3
                     || lease.key.kind == 0 && (version == 1 || version == 2);
@@ -888,7 +922,22 @@ final class PredictionDiskCache implements AutoCloseable {
                 missIdentity.increment();
                 throw new IOException("cache template catalog mismatch");
             }
-            T result = decoder.read(input, version);
+            T result;
+            try { result = decoder.read(input, version); }
+            catch (IOException | RuntimeException failure) {
+                if (lease.key.kind == 4) {
+                    if (failure instanceof PredictionVoxelCache.Incompatible incompatible) {
+                        if (incompatible.settings) voxelSettingsMiss.increment(); else voxelIdentityMiss.increment();
+                        missIdentity.increment();
+                        misses.increment();
+                        return null;
+                    }
+                    voxelRejected.increment();
+                    missCorrupt.increment();
+                }
+                throw failure;
+            }
+            if (lease.key.kind == 4) voxelBytesRead.add(record.bytes().length);
             if (input.read() != -1) { missCorrupt.increment(); throw new IOException("trailing cache data"); } // also validates zlib checksum
             if (!lease.valid()) { missRaced.increment(); misses.increment(); return null; }
             hits.increment();
@@ -971,14 +1020,38 @@ final class PredictionDiskCache implements AutoCloseable {
         } finally { compressor.end(); }
     }
 
+    private void warnStorage(String message) {
+        if (warnedStorage.compareAndSet(false, true)) VSSLogger.warn(message);
+    }
+
+    private void fallbackVoxels(IOException failure) throws IOException {
+        sqliteFailures.increment();
+        // A short-lived lock must not permanently strand a healthy database.
+        String reason = String.valueOf(failure.getMessage()).toLowerCase(Locale.ROOT);
+        if (reason.contains("locked") || reason.contains("busy")) throw failure;
+        shared.voxels.isolate(shared.regions);
+        synchronized (shared) {
+            voxelWrites.clear();
+            terrainWriteColumns.keySet().removeIf(key -> key.kind == 4);
+            terrainHints.clear();
+        }
+        warnStorage("VSS prediction SQLite unavailable; using isolated region files. Existing database retained.");
+        error(failure);
+    }
+
     private boolean commitVoxel(Lease token, byte[] bytes) throws IOException {
         synchronized (shared) {
             if (!token.valid() || invalidated(token.key)) return false;
         }
         boolean usedVoxels = shared.voxels.canWrite();
         if (usedVoxels) {
-            shared.voxels.write(token.key, bytes);
-        } else {
+            try { shared.voxels.write(token.key, bytes); }
+            catch (IOException failure) {
+                fallbackVoxels(failure);
+                usedVoxels = false;
+            }
+        }
+        if (!usedVoxels) {
             Files.createDirectories(root);
             Path temporary = Files.createTempFile(root, "pending-voxel-", ".tmp");
             try {
@@ -1077,7 +1150,10 @@ final class PredictionDiskCache implements AutoCloseable {
         var failures = shared.regions.deleteAll(pending.keySet());
         var voxelKeys = pending.keySet().stream().filter(key -> key.kind == 4 && !failures.containsKey(key)).toList();
         try { shared.voxels.deleteAll(voxelKeys); }
-        catch (IOException failure) { for (Key key : voxelKeys) failures.put(key, failure); }
+        catch (IOException failure) {
+            try { fallbackVoxels(failure); }
+            catch (IOException unavailable) { for (Key key : voxelKeys) failures.put(key, unavailable); }
+        }
         var surfaceFailures = shared.regions.deleteSurfaces(surfaces.keySet());
         for (var entry : pending.entrySet()) {
             IOException failure = failures.get(entry.getKey());
@@ -1123,38 +1199,52 @@ final class PredictionDiskCache implements AutoCloseable {
         }
     }
 
+    private static final long MAINTENANCE_RETRY_NANOS = TimeUnit.SECONDS.toNanos(5);
+    private volatile boolean maintenanceStopped;
+    private final PredictionRegionStorage.CompactionStats maintenanceAtOpen;
+
+    private boolean maintenanceCurrent() {
+        return !maintenanceStopped && !closed && shared.owner == this;
+    }
+
     private void scheduleMaintenance() {
-        if (!shared.regions.hasMaintenance() && !shared.voxels.hasMaintenance()) return;
+        if (!maintenanceCurrent() || !shared.regions.hasMaintenance() && !shared.voxels.hasMaintenance()) return;
         synchronized (shared) {
-            if (shared.maintenanceQueued || closed || shared.owner != this) return;
+            if (shared.maintenanceQueued || !maintenanceCurrent()) return;
             shared.maintenanceQueued = true;
-            long delayMillis = 1000L;
-            if (!shared.regions.hasMaintenance()) {
-                long remainingNanos = MAINTENANCE_IDLE_NANOS - (System.nanoTime() - lastDemandNanos);
-                if (remainingNanos > 1_000_000_000L) {
-                    delayMillis = Math.min(TimeUnit.NANOSECONDS.toMillis(remainingNanos),
-                            TimeUnit.NANOSECONDS.toMillis(MAINTENANCE_IDLE_NANOS));
-                }
-            }
+            long now = System.nanoTime();
+            long delay = Math.max(TimeUnit.SECONDS.toNanos(1), shared.maintenanceRetryAt - now);
+            if (!shared.regions.hasMaintenance())
+                delay = Math.max(delay, MAINTENANCE_IDLE_NANOS - (now - lastDemandNanos));
             COMPACTIONS.schedule(() -> {
+                boolean complete = true;
                 try {
-                    if (maintenanceIdle()) {
-                        shared.voxels.maintain();
-                        shared.regions.compactOne(this::maintenanceIdle);
+                    if (!maintenanceCurrent()) return;
+                    shared.regions.inspectColdMaintenance(this::maintenanceCurrent, this::error);
+                    if (maintenanceIdle()) shared.voxels.maintain();
+                    if (shared.regions.hasActiveMaintenance())
+                        complete = shared.regions.compactOne(this::maintenanceCurrent, true, this::error);
+                    else if (maintenanceIdle())
+                        complete = shared.regions.compactOne(this::maintenanceIdle, false, this::error);
+                } catch (IOException | RuntimeException failure) {
+                    complete = false;
+                    error(failure);
+                } finally {
+                    PredictionDiskCache next;
+                    synchronized (shared) {
+                        shared.maintenanceQueued = false;
+                        if (!complete && shared.owner == this)
+                            shared.maintenanceRetryAt = System.nanoTime() + MAINTENANCE_RETRY_NANOS;
+                        next = shared.owner;
                     }
-                    else shared.regions.compactOne(() -> !closed && shared.owner == this, true);
-                } catch (IOException | RuntimeException failure) { error(failure); }
-                finally {
-                    synchronized (shared) { shared.maintenanceQueued = false; }
-                    if (!closed && shared.owner == this) scheduleMaintenance();
+                    if (next != null) next.scheduleMaintenance();
                 }
-            }, delayMillis, TimeUnit.MILLISECONDS);
+            }, delay, TimeUnit.NANOSECONDS);
         }
     }
 
     private boolean maintenanceIdle() {
-        return !closed && shared.owner == this
-                && System.nanoTime() - lastDemandNanos >= MAINTENANCE_IDLE_NANOS
+        return maintenanceCurrent() && System.nanoTime() - lastDemandNanos >= MAINTENANCE_IDLE_NANOS
                 && COMMITS.getActiveCount() == 0 && COMMITS.getQueue().isEmpty();
     }
 
@@ -1295,6 +1385,7 @@ final class PredictionDiskCache implements AutoCloseable {
     }
     /** Stop new snapshots now, drain accepted commits on IO, then release the cache. */
     void finishWrites() {
+        maintenanceStopped = true;
         synchronized (pendingLock) {
             if (closed || finishing) return;
             finishing = true;
@@ -1315,9 +1406,12 @@ final class PredictionDiskCache implements AutoCloseable {
     }
 
     @Override public void close() {
-        closed = true;
+        maintenanceStopped = true;
         List<PendingWrite> cancelled;
         synchronized (pendingLock) {
+            if (closed) return;
+            finishing = true;
+            closed = true;
             cancelled = new ArrayList<>(pendingWrites.values());
             pendingWrites.clear();
         }
@@ -1339,6 +1433,10 @@ final class PredictionDiskCache implements AutoCloseable {
                 shared.active.values().forEach(entry -> entry.valid = false);
                 shared.active.clear();
                 shared.owner = null;
+                shared.maintenanceRetryAt = 0;
+                var stats = shared.regions.compactionStats();
+                VSSLogger.info(String.format(Locale.ROOT, "VSS prediction cache: compacted %d regions, reclaimed %.2f MiB",
+                        stats.regions() - maintenanceAtOpen.regions(), (stats.bytes() - maintenanceAtOpen.bytes()) / 1048576.0));
                 probesFinished.thenRun(() -> COMMITS.execute(() -> {
                     // All accepted header reads have ended before handles can close.
                     // Storage methods synchronize with builders and a newly opened session.

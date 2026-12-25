@@ -23,7 +23,8 @@ class PredictionNetherDecorationTest {
     }
 
     static HolderLookup.Provider lookup;
-    static Registry<Biome> biomes;
+    static HolderLookup.RegistryLookup<Biome> biomes;
+    private static Registry<Biome> biomeRegistry;
     static RegistryAccess access;
     static Map<TagKey<Block>, List<Holder<Block>>> previousTags;
     @TempDir java.nio.file.Path directory;
@@ -33,8 +34,9 @@ class PredictionNetherDecorationTest {
         lookup = net.minecraft.data.registries.VanillaRegistries.createLookup();
         var registry = new MappedRegistry<Biome>(Registries.BIOME, Lifecycle.stable());
         lookup.lookupOrThrow(Registries.BIOME).listElements().forEach(h -> registry.register(h.key(), h.value(), RegistrationInfo.BUILT_IN));
-        biomes = registry.freeze();
-        access = new RegistryAccess.ImmutableRegistryAccess(List.of(biomes));
+        biomeRegistry = registry.freeze();
+        biomes = biomeRegistry.asLookup();
+        access = new RegistryAccess.ImmutableRegistryAccess(List.of(biomeRegistry));
         previousTags = BuiltInRegistries.BLOCK.getTags().collect(Collectors.toMap(p -> p.getFirst(), p -> p.getSecond().stream().toList()));
         var tags = new HashMap<>(previousTags);
         tags.put(BlockTags.NYLIUM, holders(Blocks.CRIMSON_NYLIUM, Blocks.WARPED_NYLIUM));
@@ -199,7 +201,7 @@ class PredictionNetherDecorationTest {
             var terrain=sampler(biome,true);
             var generator=terrain.generatorContext(); var random=terrain.randomStateContext();
             var heights=LevelHeightAccessor.create(0,256);
-            var chunk=new net.minecraft.world.level.chunk.ProtoChunk(new ChunkPos(0,0),net.minecraft.world.level.chunk.UpgradeData.EMPTY,heights,biomes,null) {
+            var chunk=new net.minecraft.world.level.chunk.ProtoChunk(new ChunkPos(0,0),net.minecraft.world.level.chunk.UpgradeData.EMPTY,heights,biomeRegistry,null) {
                 @Override public int getHeight(Heightmap.Types type,int x,int z){return 127;}
             };
             for(int x=0;x<16;x++) for(int z=0;z<16;z++) for(int y=0;y<128;y++)
@@ -207,7 +209,7 @@ class PredictionNetherDecorationTest {
             var fluid=new Aquifer.FluidStatus(32,Blocks.LAVA.defaultBlockState());
             var noise=NoiseChunk.forChunk(chunk,random,noStructures,settings.value(),(x,y,z)->fluid,net.minecraft.world.level.levelgen.blending.Blender.empty());
             random.surfaceSystem().buildSurface(random,new BiomeManager((x,y,z)->
-                    lookup.lookupOrThrow(Registries.BIOME).getOrThrow(biome),0),biomes,false,
+                    lookup.lookupOrThrow(Registries.BIOME).getOrThrow(biome),0),biomeRegistry,false,
                     new WorldGenerationContext(generator,heights),chunk,noise,settings.value().surfaceRule());
             for(int x=0;x<16;x+=3) for(int z=0;z<16;z+=3) {
                 var volume=terrain.sampleInterior(x,z).volume();
@@ -242,7 +244,7 @@ class PredictionNetherDecorationTest {
         assertTrue(RustTerrainSampler.available());
         var registry=new MappedRegistry<net.minecraft.world.level.levelgen.placement.PlacedFeature>(Registries.PLACED_FEATURE,Lifecycle.stable());
         lookup.lookupOrThrow(Registries.PLACED_FEATURE).listElements().forEach(h->registry.register(h.key(),h.value(),RegistrationInfo.BUILT_IN));
-        var registries=new RegistryAccess.ImmutableRegistryAccess(List.of(biomes,registry.freeze()));
+        var registries=new RegistryAccess.ImmutableRegistryAccess(List.of(biomeRegistry,registry.freeze()));
         var states=new com.google.gson.JsonArray();
         for(var block:BuiltInRegistries.BLOCK) for(var state:block.getStateDefinition().getPossibleStates())
             states.add(RustWorldgenDocument.encodeState(state));

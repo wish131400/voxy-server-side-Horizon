@@ -124,7 +124,7 @@ final class PredictionJavaExterior {
             if(reuseContexts&&!contexts.get().unusable) {
                 int width=noise.getCellWidth();
                 var work=workspace(Math.floorDiv(xx,width)*width,Math.floorDiv(zz,width)*width);
-                if(work.reusable()) replay(work,xx,zz,probe,valid);
+                if(work.reusable()) replay(work,xx,zz,probe,valid,null);
                 else original(xx,zz,probe);
             } else original(xx,zz,probe);
             if(probe.badRoof)return null;
@@ -134,15 +134,27 @@ final class PredictionJavaExterior {
         return occupied;
     }
 
+    // Ordered does not imply opaque. Reuse only the graph for the exact same
+    // noise cell, restoring all mutable caches before each top-down traversal.
+    boolean orderedColumn(int x, int z, BlockState[] states) {
+        if (!reuseContexts || contexts.get().unusable) return false;
+        int width = noise.getCellWidth();
+        Work work = workspace(Math.floorDiv(x,width)*width, Math.floorDiv(z,width)*width);
+        if (!work.reusable() || work.firstY()!=noise.minY()
+                || work.endY()-work.firstY()!=states.length) return false;
+        replay(work,x,z,null,()->true,states);
+        return true;
+    }
+
     /** Replays the vanilla column iterator, including cells above the requested roof. */
-    private void replay(Work work,int x,int z,Probe probe,BooleanSupplier valid) {
+    private void replay(Work work,int x,int z,Probe probe,BooleanSupplier valid,BlockState[] states) {
         int height=noise.getCellHeight(),width=noise.getCellWidth();
         int minCell=Math.floorDiv(work.firstY(),height),count=(work.endY()-work.firstY())/height;
-        if (probe.anchor && (probe.top <= work.firstY() || probe.top > work.endY())) {
+        if (probe!=null && probe.anchor && (probe.top <= work.firstY() || probe.top > work.endY())) {
             probe.badRoof=true;
             return;
         }
-        probe.y=work.endY()-1;
+        if (probe!=null) probe.y=work.endY()-1;
         double fx=(double)Math.floorMod(x,width)/width,fz=(double)Math.floorMod(z,width)/width;
         boolean started=false;
         try {
@@ -159,7 +171,9 @@ final class PredictionJavaExterior {
                     work.updateForY(y,(double)dy/height);
                     work.updateForX(x,fx);work.updateForZ(z,fz);
                     BlockState state=work.state();
-                    if(probe.test(state==null?generator.generatorSettings().value().defaultBlock():state))return;
+                    if(state==null)state=generator.generatorSettings().value().defaultBlock();
+                    if(states!=null)states[y-work.firstY()]=state;
+                    else if(probe.test(state))return;
                 }
             }
         } catch(RuntimeException|Error failure) {
