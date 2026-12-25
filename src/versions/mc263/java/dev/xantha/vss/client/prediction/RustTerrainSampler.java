@@ -367,8 +367,13 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
     private int previewTerrainHeight(int x, int z) {
         ByteBuffer input = terrainHeightInput.get(), output = terrainHeightOutput.get();
         input.putInt(0, x).putInt(4, z);
+        handle();
+        long epoch = tints.generation();
+        if (previewRows.readOne(input, output, epoch)) return output.getInt(0);
         if (timers.previewPoints(handle(), input, output, 1) != 1)
             throw new IllegalStateException("Incomplete preview terrain height");
+        handle();
+        previewRows.scatter(input, output, 1, 0, epoch);
         return output.getInt(0);
     }
 
@@ -432,11 +437,13 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
         queries[at*3+1]=((fluid!=0?water:floor)-1)>>2;
         queries[at*3+2]=z>>2;
     }
+    private final PredictionPreviewRows previewRows = new PredictionPreviewRows();
     private final PredictionSamplingTimers timers = new PredictionSamplingTimers();
     private final ThreadLocal<PredictionBiomeBatch> biomeBatch = ThreadLocal.withInitial(PredictionBiomeBatch::new);
 
     @Override java.util.Map<String, ?> samplingPerformance() {
         var stats = timers.snapshot();
+        stats.put("previewRowHits", previewRows.hits());
         stats.put("javaSurfaceNanos", javaSurfaceNanos.sum());
         if (surfaceStage != null) stats.put("surfaceChunks", surfaceStage.performanceSnapshot());
         return stats;
@@ -586,6 +593,7 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
     synchronized void replaceColormaps(JsonObject maps) {
         RustWorldgenBackend.colormaps(handle(),maps.toString());
         colorFingerprint=colormapFingerprint(maps);tints.clear();
+        previewRows.clear(tints.generation());
         synchronized(points) {points.clear();}
         synchronized(displayWindows) {displayWindows.clear();}
     }
@@ -825,6 +833,8 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
             input.putInt(xx).putInt(zz);
         }
         long tintGeneration = tints.generation();
+        long reused = preview && !display ? previewRows.gather(input, output, count, tintGeneration) : 0;
+        int requested = count - Long.bitCount(reused);
         boolean gridResult = false;
         int written;
         if (display && width == 8 && height == 8 && spacing <= 4 && count < 64
@@ -852,10 +862,15 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
             } else written = timers.displayPoints(handle(),input,output,count);
         }
         else if (preview) {
-            written = vulkan.preview(input, output, count);
-            if (written < 0) written = timers.previewPoints(handle(),input,output,count);
+            written = requested == 0 ? 0 : vulkan.preview(input, output, requested);
+            if (written < 0) written = timers.previewPoints(handle(),input,output,requested);
         } else written = timers.surfacePoints(handle(),input,output,count);
-        if(written!=count) throw new IllegalStateException("Incomplete native grid");
+        if(written!=requested) throw new IllegalStateException("Incomplete native grid");
+        if (preview && !display) {
+            handle();
+            previewRows.scatter(input, output, count, reused, tintGeneration);
+            gridCacheHits.add(count - requested);
+        }
         int[] queries=surfaceBiomePositions.get(), indices=surfaceBiomes.get();
         for (int n=0;n<count;n++) {
             int i=missing[n],record=(gridResult?i:n)*40;
@@ -864,7 +879,7 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
         }
         surfaceBiomeIndices(queries,count,indices,spacing < 4);
         int[] decoded=decodedScratch.get();
-        gridComputedPoints.add(count);
+        gridComputedPoints.add(requested);
         for(int n=0;n<count;n++) {
             int i=missing[n];
             for(int j=0;j<10;j++) decoded[j]=output.getInt(((gridResult ? i : n)*10+j)*4);
@@ -1129,7 +1144,8 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
         } finally {
             featureDescriptors.clear();
             synchronized(points) { points.clear(); }
-            synchronized(displayWindows) { displayWindows.clear(); } synchronized(tints) { tints.clear(); }
+            synchronized(displayWindows) { displayWindows.clear(); } synchronized(tints) { tints.clear();
+        previewRows.clear(tints.generation()); }
             context.close();
         }
     }

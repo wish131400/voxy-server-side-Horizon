@@ -271,7 +271,18 @@ final class PredictionFarDecoration {
     }
     private List<Choice> parsePlacedNew(PlacedFeature feature,int depth) {
         double count=1;
+        boolean surface = false;
+        PlacementModifier offset = null;
         for(var modifier:feature.placement()) {
+            if (modifier.getClass() == HeightmapPlacement.class) {
+                if (offset != null) return List.of();
+                surface = true;
+            }
+            if (modifier.getClass() == OffsetPlacement.class) {
+                if (!surface || offset != null || depth != 0) return List.of();
+                offset = modifier;
+                continue;
+            }
             String type=BuiltInRegistries.PLACEMENT_MODIFIER_TYPE.getKey(modifier.codec()).getPath();
             if(type.equals("fast_poission") || type.equals("fast_poisson")) {
                 Double density=densities.get(modifier);
@@ -300,6 +311,16 @@ final class PredictionFarDecoration {
             }
         }
         var result=parseConfigured(feature.feature().value(),depth+1);
+        if (offset != null) {
+            // Only approximate a patch of ground cover. Offset trees, submerged
+            // plants and complex features must keep their original placement.
+            if (result.isEmpty() || result.stream().flatMap(c -> c.models.stream())
+                    .anyMatch(model -> model.woody || model.height > 2 || model.spans.stream()
+                            .anyMatch(span -> !PredictionVegetationTraits.groundCover(span.state)))) return List.of();
+            double fraction = PredictionFarPlacementCount.groundFraction(feature, offset, this::checkCurrent);
+            if (fraction == 0) return List.of();
+            count *= fraction;
+        }
         double rate=count;
         return result.stream().map(c->new Choice(c.feature,c.weight*rate,c.models)).toList();
     }

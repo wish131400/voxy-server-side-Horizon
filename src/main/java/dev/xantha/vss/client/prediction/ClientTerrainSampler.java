@@ -405,7 +405,13 @@ public class ClientTerrainSampler implements AutoCloseable {
                           java.util.function.BooleanSupplier current) { }
     boolean preferChunkSurfaceGrid(int step) { return false; }
     /** Display templates are independent of the full-volume surface implementation. */
-    boolean supportsFarDecorations() { return false; }
+    boolean supportsFarDecorations() {
+        // A height callback alone has no biome feature graph or trustworthy planting surface.
+        return generator != null && customSurface == null && surfaceMaterials != null && !biomeIndices.isEmpty()
+                && !interiorTerrain() && (decorationDimensionType == null || !decorationDimensionType.hasCeiling())
+                && decorationAccess != null
+                && decorationAccess.lookup(net.minecraft.core.registries.Registries.PLACED_FEATURE).isPresent();
+    }
 
     void refineSurfaceChunk(int baseX,int baseZ,int step,int grid,ClientColumnSample[] samples,
                             int fromX,int toX,int fromZ,int toZ,java.util.function.BooleanSupplier current) {

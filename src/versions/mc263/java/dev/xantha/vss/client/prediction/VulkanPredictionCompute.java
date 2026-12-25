@@ -38,6 +38,7 @@ public final class VulkanPredictionCompute implements AutoCloseable {
     private volatile boolean closed, initializing, failed;
     private volatile boolean previewUseful, displayValidated;
     private final LongAdder displayColumns = new LongAdder(), displaySkipped = new LongAdder();
+    private final LongAdder displayMathFallbacks = new LongAdder();
     private final VulkanDisplayPolicy displayPolicy = new VulkanDisplayPolicy();
     private volatile VulkanDensityDevice device;
     private volatile String state = "disabled";
@@ -172,12 +173,20 @@ public final class VulkanPredictionCompute implements AutoCloseable {
         if (active == null || !previewUseful || count < 16 || count > 64 || !REQUEST_SLOTS.tryAcquire()) { fallback.add(count); return -1; }
         int[] xyz = new int[count * 3];
         for (int i = 0; i < count; i++) { xyz[i * 3] = xz.getInt(i * 8); xyz[i * 3 + 2] = xz.getInt(i * 8 + 4); }
-        int[] values = await(active, xyz, 1);
+        int[] values = previewHeights(await(active, xyz, 1));
         if (values == null) { fallback.add(count); return -1; }
         var buffer = heights.get(); buffer.clear();
         for (int value : values) buffer.putInt(value);
         int written = RustWorldgenBackend.previewPointsGpu(world, xz, output, count, buffer);
         batches.increment(); columns.add(count); return written;
+    }
+
+    // Rust's preview API requires a valid floor for every position. Only
+    // display requests support declining individual columns.
+    int[] previewHeights(int[] values) {
+        if (values == null) return null;
+        for (int value : values) if (value < bottom || value > top + 1) return null;
+        return values;
     }
 
     /** Four adjacent 8x8 windows per caller; only cold columns enter the queue.
@@ -244,10 +253,40 @@ public final class VulkanPredictionCompute implements AutoCloseable {
             if (!REQUEST_SLOTS.tryAcquire()) { fallback.add(requested); return new DisplayHeights(null, requested, false); }
             values = await(active, Arrays.copyOf(xyz, requested * 3), 2);
         } finally { DISPLAY_SLOTS.release(); }
-        if (values == null) { fallback.add(requested); return new DisplayHeights(null, requested, true); }
-        int[] result = new int[count]; Arrays.fill(result, Integer.MIN_VALUE);
-        for (int i = 0; i < requested; i++) result[indices[i]] = values[i];
-        batches.increment(); columns.add(requested); displayColumns.add(requested);
+        return finishDisplayHeights(count, indices, requested, values);
+    }
+
+    DisplayHeights finishDisplayHeights(int count, int[] indices, int requested, int[] values) {
+        if (values == null || values.length != requested) {
+            fallback.add(requested);
+            return new DisplayHeights(null, requested, true);
+        }
+        // The shader flags uncertain math per column. Rust treats MIN_VALUE
+        // like a missing height hint and computes the boundary on demand.
+        // A corrupt result outside that contract invalidates the request.
+        // With no cache hits the compacted positions are already in order.
+        int[] result = values;
+        if (requested < count) {
+            result = new int[count];
+            Arrays.fill(result, Integer.MIN_VALUE);
+        }
+        int accepted = 0;
+        for (int i = 0; i < requested; i++) {
+            int value = values[i];
+            if (value == Integer.MIN_VALUE) continue;
+            if (value < bottom || value > top + 1) {
+                fallback.add(requested);
+                return new DisplayHeights(null, requested, true);
+            }
+            if (result != values) result[indices[i]] = value;
+            accepted++;
+        }
+        if (accepted < requested) {
+            fallback.add(requested - accepted);
+            displayMathFallbacks.add(requested - accepted);
+            if (accepted == 0) return new DisplayHeights(null, requested, true);
+        }
+        batches.increment(); columns.add(accepted); displayColumns.add(accepted);
         return new DisplayHeights(result, requested, true);
     }
 
@@ -303,7 +342,6 @@ public final class VulkanPredictionCompute implements AutoCloseable {
         for (var request : group) {
             int size = request.xyz.length / 3;
             int[] values = result == null ? null : Arrays.copyOfRange(result, offset, offset + size);
-            if (values != null) for (int value : values) if (value == Integer.MIN_VALUE) { values = null; break; }
             finish(request, values); offset += size;
         }
     }
@@ -380,6 +418,7 @@ public final class VulkanPredictionCompute implements AutoCloseable {
                 java.util.Map.entry("largestInFlight",largestInFlight.get()),java.util.Map.entry("fenceWaitNanos",fenceWaitNanos.sum()),
                 java.util.Map.entry("requests",batches.sum()),java.util.Map.entry("columns",columns.sum()),
                 java.util.Map.entry("displayColumns",displayColumns.sum()),java.util.Map.entry("cacheSkippedColumns",displaySkipped.sum()),
+                java.util.Map.entry("displayMathFallbackColumns",displayMathFallbacks.sum()),
                 java.util.Map.entry("fallbackColumns",fallback.sum()),java.util.Map.entry("queueWaitNanos",queueNanos.sum()),
                 java.util.Map.entry("dispatchNanos",nanos.sum()));
     }
@@ -387,6 +426,7 @@ public final class VulkanPredictionCompute implements AutoCloseable {
             + ",previewUseful=" + previewUseful + ",displayValidated=" + displayValidated
             + ",minDisplaySpacing=" + displayPolicy.minimumGpuSpacing() + ",regionPolicy=" + displayPolicy.snapshot()
             + ",displayColumns=" + displayColumns.sum() + ",displaySkipped=" + displaySkipped.sum()
+            + ",displayMathFallbackColumns=" + displayMathFallbacks.sum()
             + ",submissions=" + submissions.sum() + ",largestBatch=" + largestBatch.get()
             + ",pipelineDepth=" + VulkanDensityDevice.PIPELINE_DEPTH + ",largestInFlight=" + largestInFlight.get()
             + ",queueWaitMs=" + queueNanos.sum() / 1_000_000.0 + ",batches=" + batches.sum() + ",columns=" + columns.sum() + ",fallbackColumns=" + fallback.sum() + ",computeMs=" + nanos.sum() / 1_000_000.0 + "}"; }

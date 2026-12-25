@@ -21,6 +21,15 @@ class PredictionFarDecorationNativeTest {
     }
     static RustTerrainSampler sampler()throws Exception { return sampler(Biomes.FOREST,42); }
     static RustTerrainSampler sampler(net.minecraft.resources.ResourceKey<Biome> biome,long seed)throws Exception {
+        var context = javaSampler(biome, seed);
+        var profile = context.profile();
+        var settings = context.generatorContext().generatorSettings().value();
+        var document=ModernNativeDocuments.document(TerrainPredictionFixtures.sourceLookup(),TerrainPredictionFixtures.sourceLookup().lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD).value(),fixedBiome(biome.identifier().toString()),context);
+        long handle=RustWorldgenBackend.create(seed,BiomeManager.obfuscateSeed(seed),document.toString());
+        context.bindHorizontalClimate(handle,document);
+        return new RustTerrainSampler(handle,profile,context);
+    }
+    static ClientTerrainSampler javaSampler(net.minecraft.resources.ResourceKey<Biome> biome, long seed) throws Exception {
         var access=TerrainPredictionFixtures.access();
         var original=TerrainPredictionFixtures.noise();
         var generator=new NoiseBasedChunkGenerator(new FixedBiomeSource(access.lookupOrThrow(Registries.BIOME).getOrThrow(biome)),original.generatorSettings());
@@ -28,11 +37,7 @@ class PredictionFarDecorationNativeTest {
         var random=RandomState.create(access.lookupOrThrow(Registries.NOISE),seed,settings);
         var profile=new dev.xantha.vss.networking.payloads.WorldgenProfileS2CPayload.DimensionProfile(
                 Level.OVERWORLD.identifier(),seed,-64,384,"noise","minecraft:overworld",1);
-        var context=new ClientTerrainSampler(seed,profile,generator,random,LevelHeightAccessor.create(-64,384),settings.seaLevel(),null,access);
-        var document=ModernNativeDocuments.document(TerrainPredictionFixtures.sourceLookup(),TerrainPredictionFixtures.sourceLookup().lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD).value(),fixedBiome(biome.identifier().toString()),context);
-        long handle=RustWorldgenBackend.create(seed,BiomeManager.obfuscateSeed(seed),document.toString());
-        context.bindHorizontalClimate(handle,document);
-        return new RustTerrainSampler(handle,profile,context);
+        return new ClientTerrainSampler(seed,profile,generator,random,LevelHeightAccessor.create(-64,384),settings.seaLevel(),null,access);
     }
     static PredictionVoxySource.Tile ground(RustTerrainSampler sampler,int bx,int bz,int span,int step) {
         int grid=span/step+2;var samples=new ClientColumnSample[grid*grid];

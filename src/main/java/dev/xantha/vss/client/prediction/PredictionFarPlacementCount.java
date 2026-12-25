@@ -94,6 +94,20 @@ final class PredictionFarPlacementCount {
         } catch (IllegalAccessException unavailable) { return Optional.empty(); }
     }
 
+    // The world grid already scatters x/z. On a flat patch only attempts
+    // with zero vertical displacement can root at the sampled surface.
+    static double groundFraction(PlacedFeature feature, PlacementModifier offset, Runnable check) {
+        var isolated = new PlacedFeature(feature.feature(), java.util.List.of(offset));
+        var random = RandomSource.create(0x47524f554e44L);
+        int[] hits = {0};
+        java.util.function.Consumer<BlockPos> count = pos -> { if (pos.getY() == 0) hits[0]++; };
+        for (int i = 0; i < 256; i++) {
+            if ((i & 63) == 0) check.run();
+            PredictionPlacementExecutor.stream(isolated, null, random, BlockPos.ZERO, count);
+        }
+        return hits[0] / 256.0;
+    }
+
     static int sample(PlacementModifier modifier, RandomSource random, BlockPos position) {
         try {
             if (modifier.getClass() == RarityFilter.class) {

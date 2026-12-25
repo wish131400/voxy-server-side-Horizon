@@ -10,6 +10,40 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class VulkanDisplayTest {
     private static ByteBuffer direct(int n) {return ByteBuffer.allocateDirect(n).order(ByteOrder.LITTLE_ENDIAN);}
+
+    @Test void uncertainDisplayColumnsFallBackWithoutDiscardingOtherHeights() {
+        int missing = Integer.MIN_VALUE;
+        try (var compute = new VulkanPredictionCompute(0, -64, 384)) {
+            var mixed = compute.finishDisplayHeights(7, new int[]{1, 2, 4, 6}, 4,
+                    new int[]{-64, missing, 0, 320});
+            assertTrue(mixed.attempted());
+            assertEquals(4, mixed.coldColumns());
+            assertArrayEquals(new int[]{missing, -64, missing, missing, 0, missing, 320}, mixed.values());
+            int[] dense = {missing, 32, 61, missing};
+            assertSame(dense, compute.finishDisplayHeights(4, new int[]{0, 1, 2, 3}, 4, dense).values());
+            assertNull(compute.previewHeights(dense));
+            assertArrayEquals(new int[]{-64, 320}, compute.previewHeights(new int[]{-64, 320}));
+            var stats = compute.performanceSnapshot();
+            assertEquals(5L, stats.get("displayColumns"));
+            assertEquals(3L, stats.get("displayMathFallbackColumns"));
+            assertEquals(3L, stats.get("fallbackColumns"));
+        }
+    }
+
+    @Test void failedOrCorruptRequestsKeepFullCpuFallback() {
+        try (var compute = new VulkanPredictionCompute(0, -64, 384)) {
+            for (int[] values : new int[][]{null, {Integer.MIN_VALUE, Integer.MIN_VALUE}, {-65, 5}, {0, 321}}) {
+                assertNull(compute.previewHeights(values));
+                assertNull(compute.finishDisplayHeights(2, new int[]{0, 1}, 2, values).values());
+            }
+            assertNull(compute.finishDisplayHeights(2, new int[]{0, 1}, 2, new int[]{1}).values());
+            var stats = compute.performanceSnapshot();
+            assertEquals(0L, stats.get("displayColumns"));
+            assertEquals(2L, stats.get("displayMathFallbackColumns"));
+            assertEquals(10L, stats.get("fallbackColumns"));
+        }
+    }
+
     @Test void productionDisplayRegionsKeepAdaptiveResultsAndMeasureCombinedThroughput() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(Boolean.getBoolean("vss.testVulkan"));
         RustWorldgenBackend.load(Path.of(System.getProperty("vss.testNativeLibrary")));
@@ -84,9 +118,13 @@ class VulkanDisplayTest {
                 int x=-571-step*97,z=-283;
                 for(int i=0;i<64;i++){xyz[i*3]=x+i%8*step;xyz[i*3+2]=z+i/8*step;xz.putInt(xyz[i*3]).putInt(xyz[i*3+2]);}
                 int[] heights=gpu.dispatch(xyz,64,2,-64,319);
-                for(int h:heights){assertEquals(308,h);hs.putInt(h);}
+                for(int h:heights)assertEquals(308,h);
                 // A per-column invalid result retains the original CPU policy.
-                hs.putInt(13*4,Integer.MIN_VALUE);
+                heights[13]=Integer.MIN_VALUE;
+                try (var compute=new VulkanPredictionCompute(gpuWorld,-64,384)) {
+                    int[] indices=java.util.stream.IntStream.range(0,64).toArray();
+                    for(int h:compute.finishDisplayHeights(64,indices,64,heights).values())hs.putInt(h);
+                }
                 long mask=0x7ff7ffffefffffffL;
                 assertEquals(64,RustWorldgenBackend.displayGrid(cpu,x,z,step,mask,expected));
                 assertEquals(64,RustWorldgenBackend.displayGridGpu(gpuWorld,x,z,step,mask,actual,hs));
