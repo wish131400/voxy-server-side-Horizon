@@ -17,6 +17,19 @@ permissions:
   contents: read
 
 jobs:
+  verification-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check matrix and remapping tools once per workflow
+        run: |
+          python -m unittest discover -s tools/verification -p test_community_matrix.py
+          python -m unittest discover -s tools/verification -p test_optional_matrix.py
+          python -m unittest discover -s tools/verification -p test_remap_worldgen_test_jar.py
+
   community-voxy:
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -50,8 +63,6 @@ jobs:
         run: |
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
           printf '%s\n' 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
-      - name: Verify evidence runner regressions
-        run: python -m unittest discover -s tools/verification -p test_community_matrix.py
       - name: Prepare pinned community binaries and source builds
         run: >-
           python tools/verification/fetch_community_voxy.py
@@ -138,10 +149,6 @@ jobs:
           ${{ matrix.package_task }} --continue --console=plain
           '-PmcTarget=${{ matrix.minecraft }}' '-PvssBuildId=ci-${{ github.sha }}'
           "-PvssVoxyJar=$VOXY_JAR" "-PvssIrisJar=$IRIS_JAR"
-      - name: Verify optional dependency evidence runner
-        run: |
-          python -m unittest discover -s tools/verification -p test_optional_matrix.py
-          python -m unittest discover -s tools/verification -p test_remap_worldgen_test_jar.py
       - name: Apply optional adapters to pinned actual Fabric releases
         run: python tools/verification/optional_matrix.py --minecraft '${{ matrix.minecraft }}'
       - name: Start server, generate a real column and save its cache
