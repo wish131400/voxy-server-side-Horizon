@@ -3,6 +3,7 @@ package dev.xantha.vss.client;
 import com.google.common.collect.ImmutableList;
 import dev.xantha.vss.common.VSSConstants;
 import dev.xantha.vss.common.VSSLogger;
+import dev.xantha.vss.config.PredictionDetail;
 import dev.xantha.vss.config.VSSClientConfig;
 import dev.xantha.vss.config.VSSServerConfig;
 import dev.xantha.vss.networking.client.VSSClientNetworking;
@@ -276,6 +277,12 @@ public final class VSSVoxyOptionsIntegration {
                             value -> VSSClientConfig.CONFIG.enablePredictionLoading = value,
                             () -> VSSClientConfig.CONFIG.enablePredictionLoading,
                             VSSVoxyOptionsIntegration::saveClientConfig),
+                    sodium08IntOption(configBuilder, "prediction_detail", "vss.voxy_options.prediction_detail",
+                            "vss.voxy_options.prediction_detail.tooltip", "HIGH", PredictionDetail.NORMAL.ordinal(),
+                            0, PredictionDetail.maxOption(VSSClientConfig.CONFIG.predictionDetail), 1,
+                            value -> VSSClientConfig.CONFIG.predictionDetail = PredictionDetail.option(value).configName(),
+                            () -> PredictionDetail.fromName(VSSClientConfig.CONFIG.predictionDetail).ordinal(),
+                            VSSVoxyOptionsIntegration::formatPredictionDetail, VSSVoxyOptionsIntegration::saveClientConfig),
                     sodium08TierOption(configBuilder, "performance_tier",
                             "vss.voxy_options.performance_tier",
                             "vss.voxy_options.performance_tier.tooltip",
@@ -980,6 +987,12 @@ public final class VSSVoxyOptionsIntegration {
                             "vss.voxy_options.prediction_loading.tooltip", "HIGH",
                             (VSSClientConfig config, Boolean value) -> config.enablePredictionLoading = value,
                             config -> config.enablePredictionLoading),
+                    oldIntOption(clientStorage, "vss.voxy_options.prediction_detail",
+                            "vss.voxy_options.prediction_detail.tooltip", "HIGH", 0,
+                            PredictionDetail.maxOption(VSSClientConfig.CONFIG.predictionDetail), 1,
+                            VSSVoxyOptionsIntegration::formatPredictionDetail,
+                            (VSSClientConfig config, Integer value) -> config.predictionDetail = PredictionDetail.option(value).configName(),
+                            config -> PredictionDetail.fromName(config.predictionDetail).ordinal()),
                     tierOption, threadOption));
 
             if (canEditLocalServerConfig()) {
@@ -1569,5 +1582,9 @@ public final class VSSVoxyOptionsIntegration {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    private static Component formatPredictionDetail(int value) {
+        return Component.translatable("vss.voxy_options.prediction_detail." + PredictionDetail.option(value).configName());
     }
 }

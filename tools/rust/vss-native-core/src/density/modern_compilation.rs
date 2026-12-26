@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 fn compare(doc: &Value, seed: i64) -> (usize, usize, u64) {
     let fast = Graph::from_document(seed, doc).unwrap();
-    let recursive = Graph::build_document(seed, doc, false).unwrap();
+    let recursive = Graph::build_document(seed, doc, false, None).unwrap();
     let mut a = fast.scratch(-32, 32, 4, 8).unwrap();
     let mut b = recursive.scratch(-32, 32, 4, 8).unwrap();
     b.disable_column_plan();

@@ -46,7 +46,8 @@ impl ColumnPlan {
             volume_pointwise.push(pure);
             let y = match node {
                 Node::Modern(n) => n.uses_y(&dependent),
-                Node::Constant(_) | Node::End(_) | Node::FtfNoise(..) => false,
+                Node::Constant(_) | Node::End(_) | Node::FtfNoise(..) | Node::FtfCell(..) => false,
+                Node::FtfClimateDepth(..) => true,
                 Node::FindTopSurface { upper, .. } => dependent[*upper],
                 Node::Axis(a) => *a == 1,
                 Node::Gradient(_, _, a, b) => a != b,

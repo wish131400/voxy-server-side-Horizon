@@ -118,6 +118,8 @@ enum Node {
     CoordinateShift(Id, [Id; 3]),
     FastNoise(Box<fastnoise_lite::FastNoiseLite>, f64, f64, [Id; 3]),
     FtfNoise(std::sync::Arc<crate::freeterraforged_noise::Noise>, i32),
+    FtfCell(std::sync::Arc<crate::freeterraforged_cells::Cells>, usize),
+    FtfClimateDepth(std::sync::Arc<crate::freeterraforged_cells::Cells>, i32, i32),
     FtfUnit(Id, i32),
     LinearSpline(Id, Vec<(f64, Id)>),
     /// 1.21.11+: highest positive density lattice sample, returning a height.
@@ -506,9 +508,14 @@ impl Graph {
         s.final_values.get(s.cell_index(p)?).copied()
     }
     pub fn from_document(seed: i64, doc: &Value) -> Result<Self> {
-        Self::build_document(seed, doc, true)
+        Self::with_cells(seed, doc, None)
     }
-    fn build_document(seed: i64, doc: &Value, intern_values: bool) -> Result<Self> {
+    pub(crate) fn with_cells(seed: i64, doc: &Value,
+        cells: Option<std::sync::Arc<crate::freeterraforged_cells::Cells>>) -> Result<Self> {
+        Self::build_document(seed, doc, true, cells)
+    }
+    fn build_document(seed: i64, doc: &Value, intern_values: bool,
+        cells: Option<std::sync::Arc<crate::freeterraforged_cells::Cells>>) -> Result<Self> {
         let legacy = doc["settings"]["legacy_random_source"]
             .as_bool()
             .ok_or("missing legacy_random_source")?;
@@ -537,6 +544,7 @@ impl Graph {
             legacy,
         };
         let mut builder = Builder {
+            cells,
             graph,
             doc,
             refs: HashMap::new(),
@@ -583,7 +591,7 @@ impl Graph {
         }
         builder.graph.analyze_column_caches();
         if intern_values && builder.graph.stateful_columns {
-            return Self::build_document(seed, doc, false);
+            return Self::build_document(seed, doc, false, builder.cells);
         }
         builder.graph.column_plan = ColumnPlan::compile(&builder.graph);
         builder.graph.surface_plan = surface_plan::SurfacePlan::compile(&builder.graph);
@@ -608,7 +616,8 @@ impl Graph {
         for node in &self.nodes {
             let uses_y = match node {
                 Node::Modern(n) => n.uses_y(&dependencies),
-                Node::Constant(_) | Node::End(_) | Node::FtfNoise(..) => false,
+                Node::Constant(_) | Node::End(_) | Node::FtfNoise(..) | Node::FtfCell(..) => false,
+                Node::FtfClimateDepth(..) => true,
                 Node::FtfUnit(input, _) => dependencies[*input],
                 // Density probes replace Y with the search lattice. Only the
                 // upper bound receives the caller's original Y coordinate.
@@ -712,6 +721,10 @@ impl Graph {
         };
         let graph = std::mem::replace(self, placeholder);
         let mut b = Builder {
+            cells: graph.nodes.iter().find_map(|n| match n {
+                Node::FtfCell(source, _) | Node::FtfClimateDepth(source, ..) => Some(source.clone()),
+                _ => None,
+            }),
             intern_values: !graph.stateful_columns,
             graph,
             doc,
@@ -883,6 +896,7 @@ impl Graph {
             return Err("invalid noise cell size".into());
         }
         Ok(Scratch {
+            ftf: None,
             origin_x,
             origin_z,
             sky_corners: [i32::MAX; 25],
@@ -1411,6 +1425,8 @@ impl Graph {
             self.arithmetic_plan.eval(id, self, p, mode, s)
         } else {
             match &self.nodes[id] {
+                Node::FtfClimateDepth(cells, depth, height) => cells.climate_depth(&mut s.ftf, p, *depth, *height),
+                Node::FtfCell(cells, field) => cells.sample(&mut s.ftf, x, z, *field),
                 Node::Modern(_) => unreachable!("float node in double graph"),
                 Node::FindTopSurface {
                     density,
@@ -1894,6 +1910,7 @@ impl ModernVolume {
 }
 pub struct Scratch {
     dependency_reuse: bool,
+    pub(crate) ftf: Option<Box<crate::freeterraforged_cells::Pages>>,
     shared_corner: Option<shared_corners::Lease>,
     shared_attempted: bool,
     shared_suspended: bool,
@@ -2059,6 +2076,7 @@ impl Scratch {
     }
 }
 struct Builder<'a> {
+    cells: Option<std::sync::Arc<crate::freeterraforged_cells::Cells>>,
     intern_values: bool,
     graph: Graph,
     doc: &'a Value,
@@ -2123,6 +2141,15 @@ impl Builder<'_> {
             let full_type = string(v, "type")?;
             let t = full_type.strip_prefix("minecraft:").unwrap_or(full_type);
             match t {
+                "freeterraforged:climate_depth" => Node::FtfClimateDepth(
+                    self.cells.clone().ok_or("FTF climate depth requires a bound runtime")?,
+                    integer(v, "world_depth")?,
+                    integer(v, "world_height")?,
+                ),
+                "freeterraforged:cell" => Node::FtfCell(
+                    self.cells.clone().ok_or("FTF cell requires a bound runtime")?,
+                    crate::freeterraforged_cells::field(string(v, "field")?)?,
+                ),
                 "reterraforged:noise" | "freeterraforged:noise" => Node::FtfNoise(
                     crate::freeterraforged_noise::Noise::parse(
                         &v["noise"],
