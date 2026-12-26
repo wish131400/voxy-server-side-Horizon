@@ -2,6 +2,7 @@ package dev.xantha.vss.networking.server.generation;
 
 
 import dev.xantha.vss.networking.server.state.PlayerRequestState;
+import dev.xantha.vss.networking.server.storage.ColumnRegistryIdentity;
 import dev.xantha.vss.networking.server.storage.SectionSerializer;
 import dev.xantha.vss.common.PositionUtil;
 import dev.xantha.vss.common.VSSConstants;
@@ -31,6 +32,10 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -95,6 +100,8 @@ public final class ChunkGenerationService {
     private long maxPackingWaitNanos;
     private final DiagnosticCounters ticketDiagnostics = new DiagnosticCounters(
             VSSLogger::isDebugEnabled, 5_000_000_000L);
+    private final LingeringTickets lingeringTickets =
+            new LingeringTickets(ChunkGenerationService::removeTicket, ticketDiagnostics);
     private int startsThisTick;
     private final GenerationTickBudget tickBudget = new GenerationTickBudget();
     private volatile long packingEpoch;
@@ -117,6 +124,7 @@ public final class ChunkGenerationService {
             }
             deferredGenerationResults.addAll(cancelled);
             queuedPriority.clear();
+            lingeringTickets.giveBackAll();
         }
         ThreadPoolExecutor executor = this.packingExecutor;
         if (executor != null && !executor.isShutdown()) {
@@ -273,6 +281,7 @@ public final class ChunkGenerationService {
                     key,
                     taskEpoch,
                     level.dimension(),
+                    level.registryAccess().lookupOrThrow(Registries.BIOME),
                     snapshot,
                     false,
                     columnTimestamp,
@@ -299,6 +308,8 @@ public final class ChunkGenerationService {
     public synchronized List<GenerationResult> tick(MinecraftServer server) {
         if (!server.isSameThread()) return List.of();
         refreshTickBudget(server);
+        boolean busy = isBusy(server);
+        lingeringTickets.giveBackStale(server, busy);
         List<GenerationResult> results = new ArrayList<>();
         long automaticCompletionDeadlineNanos = System.nanoTime()
                 + TimeUnit.MILLISECONDS.toNanos(config.generationCompletionBudgetMillis);
@@ -383,11 +394,8 @@ public final class ChunkGenerationService {
                 }
             }
 
-            GenerationSchedulingPolicy.releaseSlots(
-                    perPlayerActiveCount,
-                    generation.callbacks.stream()
-                            .map(GenerationCallback::playerUuid)
-                            .toList());
+            List<UUID> playerUuids = generation.callbacks.stream().map(GenerationCallback::playerUuid).toList();
+            GenerationSchedulingPolicy.releaseSlots(perPlayerActiveCount, playerUuids);
             totalTicketWaitTicks += generation.ticksWaiting;
             totalTicketHandoffs++;
             maxTicketWaitTicks = Math.max(maxTicketWaitTicks, generation.ticksWaiting);
@@ -395,7 +403,10 @@ public final class ChunkGenerationService {
             if (handedOffPacking != null) {
                 registerPacking(handedOffPacking);
             }
-            removeTicket(generation);
+            if (handedOffPacking == null || busy
+                    || !lingeringTickets.keep(server, generation.level, generation.pos, playerUuids)) {
+                removeTicket(generation);
+            }
             iterator.remove();
         }
         promoteQueued(results);
@@ -436,6 +447,7 @@ public final class ChunkGenerationService {
         VSSLogger.debug("VSS generation ticket diagnostic v2: mainThread=" + server.isSameThread()
                 + ",serverView=" + viewDistance + ",active=" + active.size() + ",queued=" + queued.size()
                 + ",ready=" + ready + ",waiting=" + (active.size() - ready) + ",beyondServerView=" + beyondView
+                + ",kept=" + lingeringTickets.size() + ",keptChunksAtMost=" + lingeringTickets.chunks()
                 + ",started=" + totalSubmitted + ",completed=" + totalCompleted
                 + ",timeouts=" + totalTimeouts + ",oldest=" + samples + "," + events);
     }
@@ -482,10 +494,11 @@ public final class ChunkGenerationService {
 
     public synchronized void releaseIdleMemory() {
         packingEpoch++;
-        ticketDiagnostics.reset();
         for (PendingGeneration generation : active.values()) {
             removeTicket(generation);
         }
+        lingeringTickets.giveBackAll();
+        ticketDiagnostics.reset();
         shutdownPackingExecutor();
         completedPackingResults.clear();
         deferredGenerationResults.clear();
@@ -879,6 +892,12 @@ public final class ChunkGenerationService {
         }
     }
 
+    /** The ticks take all their time, or the queue is paused for them and no chunk will follow. */
+    private boolean isBusy(MinecraftServer server) {
+        return !tickBudget.canStart(false)
+                || server.getAverageTickTimeNanos() >= TimeUnit.MILLISECONDS.toNanos(SharedConstants.MILLIS_PER_TICK);
+    }
+
     private boolean canSnapshotThisTick(SnapshotSource source) {
         return tickBudget.canSnapshot(source, config.generationSnapshotsPerTickLimit,
                 config.generationSnapshotBudgetMillis);
@@ -910,6 +929,7 @@ public final class ChunkGenerationService {
     }
 
     private void startGeneration(PendingGenerationKey key, PendingGeneration generation) {
+        lingeringTickets.take(generation.level, generation.pos);
         // Distance 0 targets FULL chunks without promoting remote LOD work to ticking forced chunks.
         generation.level.getChunkSource().addTicketWithRadius(VSS_GEN_TICKET, generation.pos, VSS_GEN_TICKET_DISTANCE);
         generation.ticksWaiting = 0;
@@ -956,8 +976,12 @@ public final class ChunkGenerationService {
         totalQueueHeapRebuilds++;
     }
 
-    private void removeTicket(PendingGeneration generation) {
-        generation.level.getChunkSource().removeTicketWithRadius(VSS_GEN_TICKET, generation.pos, VSS_GEN_TICKET_DISTANCE);
+    private static void removeTicket(PendingGeneration generation) {
+        removeTicket(generation.level, generation.pos);
+    }
+
+    private static void removeTicket(ServerLevel level, ChunkPos pos) {
+        level.getChunkSource().removeTicketWithRadius(VSS_GEN_TICKET, pos, VSS_GEN_TICKET_DISTANCE);
     }
 
     private boolean canSubmitPackingTask(boolean priority) {
@@ -987,6 +1011,7 @@ public final class ChunkGenerationService {
                 key,
                 taskEpoch,
                 dimension,
+                generation.level.registryAccess().lookupOrThrow(Registries.BIOME),
                 snapshot,
                 true,
                 columnTimestamp,
@@ -1031,7 +1056,8 @@ public final class ChunkGenerationService {
                 if (packing.taskEpoch() != packingEpoch || Thread.currentThread().isInterrupted()) {
                     return;
                 }
-                columnData = EncodedColumnData.encode(rawColumnData, packing.columnTimestamp());
+                columnData = ColumnRegistryIdentity.encode(rawColumnData, packing.columnTimestamp(),
+                        packing.biomes);
                 completed = true;
             } catch (Exception e) {
                 failed = true;
@@ -1596,6 +1622,7 @@ public final class ChunkGenerationService {
         private final PendingGenerationKey key;
         private final long taskEpoch;
         private final ResourceKey<Level> dimension;
+        private final Registry<Biome> biomes;
         private final SectionSerializer.ColumnSnapshot snapshot;
         private final boolean generationWork;
         private final long columnTimestamp;
@@ -1609,6 +1636,7 @@ public final class ChunkGenerationService {
                 PendingGenerationKey key,
                 long taskEpoch,
                 ResourceKey<Level> dimension,
+                Registry<Biome> biomes,
                 SectionSerializer.ColumnSnapshot snapshot,
                 boolean generationWork,
                 long columnTimestamp,
@@ -1619,6 +1647,7 @@ public final class ChunkGenerationService {
                     key,
                     taskEpoch,
                     dimension,
+                    biomes,
                     snapshot,
                     generationWork,
                     columnTimestamp,
@@ -1631,6 +1660,7 @@ public final class ChunkGenerationService {
                 PendingGenerationKey key,
                 long taskEpoch,
                 ResourceKey<Level> dimension,
+                Registry<Biome> biomes,
                 SectionSerializer.ColumnSnapshot snapshot,
                 boolean generationWork,
                 long columnTimestamp,
@@ -1640,6 +1670,7 @@ public final class ChunkGenerationService {
             this.key = key;
             this.taskEpoch = taskEpoch;
             this.dimension = dimension;
+            this.biomes = biomes;
             this.snapshot = snapshot;
             this.generationWork = generationWork;
             this.columnTimestamp = columnTimestamp;

@@ -9,6 +9,7 @@ import dev.xantha.vss.common.VSSLogger;
 import dev.xantha.vss.common.processing.LodByteCompression;
 import dev.xantha.vss.common.worldgen.DensityFunctionSnapshot;
 import dev.xantha.vss.common.worldgen.DensityFunctionReferences;
+import dev.xantha.vss.common.worldgen.WorldgenFeatureSteps;
 import dev.xantha.vss.common.worldgen.FreeTerraForgedVariant;
 import dev.xantha.vss.common.worldgen.WorldgenRegistryDependencies;
 import dev.xantha.vss.common.worldgen.GeneratorTerrainCapabilities;
@@ -244,8 +245,9 @@ final class WorldgenCodecSnapshot {
                         !root.has("vss_original_stages"));
         plan = applyExtension(root, plan, extension);
         root.add(TerrainPredictionPlan.FIELD, plan.encode());
+        if (!root.has("vss_unsupported_reason")) WorldgenFeatureSteps.write(root, generator, access);
         if (generator.getClass() != NoiseBasedChunkGenerator.class) snapshotActualGenerator(root, generator, access, dependencies);
-        Encoded encoded = compress(root);
+        Encoded encoded = withinBudget(root, compress(root));
         if (root.has("vss_generator") && exceedsHeadroom(encoded)) {
             root.remove("vss_generator");
             root.addProperty("vss_generator_error", "Optional generator codec exceeds snapshot budget");
@@ -312,8 +314,9 @@ final class WorldgenCodecSnapshot {
         plan = applyExtension(root, plan, extension);
         root.add(TerrainPredictionPlan.FIELD, plan.encode());
         if (plan.kind() == TerrainPredictionPlan.Kind.UNAVAILABLE) root.addProperty("vss_unsupported_reason", plan.reason());
+        if (plan.kind() == TerrainPredictionPlan.Kind.NOISE_GRAPH) WorldgenFeatureSteps.write(root, generator, access);
         snapshotActualGenerator(root, generator, access, dependencies);
-        var encoded = compress(root);
+        var encoded = withinBudget(root, compress(root));
         if (root.has("vss_generator") && exceedsHeadroom(encoded)) {
             root.remove("vss_generator");
             root.addProperty("vss_generator_error", "Optional generator codec exceeds snapshot budget");
@@ -353,6 +356,14 @@ final class WorldgenCodecSnapshot {
             root.addProperty("vss_generator_error", failure.getClass().getSimpleName());
             VSSLogger.debug("VSS optional generator codec unavailable for " + generator.getClass().getName() + ": " + failure);
         }
+    }
+    /** The feature order is the first section to go: without it a client sorts the features itself and loses nothing else. */
+    private static Encoded withinBudget(JsonObject root, Encoded encoded) {
+        if (!root.has(WorldgenFeatureSteps.FIELD) || !exceedsHeadroom(encoded)) return encoded;
+        root.remove(WorldgenFeatureSteps.FIELD);
+        VSSLogger.warn("VSS left the feature order out of a generator snapshot over its budget (" + encoded.bytes().length
+                + " B compressed, " + encoded.rawSize() + " B raw); clients sort the features themselves");
+        return compress(root);
     }
     private static boolean exceedsHeadroom(Encoded encoded) {
         return encoded.bytes().length > GENERATOR_BYTES_HEADROOM || encoded.rawSize() > GENERATOR_RAW_BYTES_HEADROOM;
@@ -618,7 +629,7 @@ final class WorldgenCodecSnapshot {
                 origin.add(structureOrigin.z());
                 root.add("vss_structure_origin", origin);
             }
-            Encoded encoded = compress(root);
+            Encoded encoded = withinBudget(root, compress(root));
             return exceedsHeadroom(encoded) ? unavailableSnapshot("Dimension type metadata exceeds snapshot budget") : encoded;
         } catch (java.io.IOException failure) {
             throw new IllegalStateException("Cannot append prediction dimension type", failure);
@@ -646,7 +657,7 @@ final class WorldgenCodecSnapshot {
                 root.add(TerrainPredictionPlan.FIELD, TerrainPredictionPlan.unavailable(reason).encode());
                 VSSLogger.warn(reason);
             }
-            Encoded encoded = compress(root);
+            Encoded encoded = withinBudget(root, compress(root));
             return exceedsHeadroom(encoded) ? unavailableSnapshot("TerraBlender End routing exceeds snapshot budget") : encoded;
         } catch (java.io.IOException failure) {
             throw new IllegalStateException("Cannot append server biome routing", failure);

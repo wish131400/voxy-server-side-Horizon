@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import dev.xantha.vss.common.VSSLogger;
 import dev.xantha.vss.common.processing.LodByteCompression;
 import dev.xantha.vss.common.worldgen.BlueprintSnapshotEncoding;
+import dev.xantha.vss.common.worldgen.WorldgenFeatureSteps;
 import dev.xantha.vss.networking.payloads.WorldgenProfileS2CPayload;
 import dev.xantha.vss.networking.payloads.WorldgenProfileS2CPayload.DimensionProfile;
 import java.io.IOException;
@@ -177,7 +178,8 @@ final class ClientWorldgenProfileDecoder {
                                 + ": generator supplied no reproducible snapshot (" + profile.generatorType() + ")");
                         continue;
                     }
-                    String unsupported = PredictionWorldgenCapabilities.rejection(generatorRoot);
+                    String unsupported = PredictionWorldgenCapabilities.rejection(generatorRoot, registryRoot,
+                            profile.levelKey().equals(Level.OVERWORLD));
                     if (unsupported != null) {
                         VSSLogger.warn("VSS prediction unavailable for " + profile.dimension() + ": " + unsupported);
                         continue;
@@ -191,6 +193,7 @@ final class ClientWorldgenProfileDecoder {
                                 : decodeBiomeSource(profile, generatorRoot, registries);
                         if (earlyCache) {
                             var cacheSampler = new PredictionCacheSampler(profile, biomeSource, registries.templates());
+                            cacheSampler.bindFeatureNumbering(WorldgenFeatureSteps.identity(generatorRoot, biomeSource, registries.access()));
                             try {
                                 publish(profile, cacheSampler, generatorRoot, registryRoot, registries.ops(), cacheSnapshot, legacyIdentity, active, cacheReady);
                             } catch (RuntimeException failure) {
@@ -368,6 +371,7 @@ final class ClientWorldgenProfileDecoder {
                 profile, generator, randomState, heights, registries, clientRegistries) : new ClientTerrainSampler(
                 profile.seed(), profile, generator, randomState, heights, settings.seaLevel(),
                 registries, clientRegistries);
+        sampler.bindFeatureNumbering(WorldgenFeatureSteps.restore(generatorRoot, generator, registries.access()));
         sampler.bindDimensionType(generatorRoot, registries.ops());
         // Epic Terrain uses height-dependent cache_2d nodes. Its surface needs
         // NoiseChunk's evaluation order, including when no native library loads.

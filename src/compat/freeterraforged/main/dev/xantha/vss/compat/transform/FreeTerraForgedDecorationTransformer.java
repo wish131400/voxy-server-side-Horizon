@@ -14,6 +14,9 @@ public final class FreeTerraForgedDecorationTransformer {
     private static final Set<String> STATE_READERS = Set.of("feature/placement/poisson/FastPoissonModifier",
             "feature/placement/UndergroundFeatureEnclosure", "feature/RiverGasketFeature", "feature/DecorateSnowFeature",
             "feature/ScreeFeature");
+    /** The chance of a branch of ReTerraForged's forests, from the terrain under the tree. */
+    private static final Set<String> PLACE_READERS = Set.of("feature/chance/BiomeEdgeChanceModifier",
+            "feature/chance/ElevationChanceModifier");
 
     private FreeTerraForgedDecorationTransformer() { }
 
@@ -22,12 +25,17 @@ public final class FreeTerraForgedDecorationTransformer {
         for (String prefix : PREFIXES) if (node.name.startsWith(prefix + "world/worldgen/"))
             suffix = node.name.substring((prefix + "world/worldgen/").length());
         if (suffix == null) return 0;
-        if (suffix.equals("feature/template/TemplateFeature")) return templates(node);
-        if (!STATE_READERS.contains(suffix)) return 0;
-        int changed = 0;
+        String worldgen = node.name.substring(0, node.name.length() - suffix.length());
+        boolean template = suffix.equals("feature/template/TemplateFeature"), chance = PLACE_READERS.contains(suffix);
+        if (!template && !chance && !STATE_READERS.contains(suffix)) return 0;
+        int changed = template ? templates(node) : 0;
         for (var names : List.of(Names.NAMED, Names.INTERMEDIARY))
             for (var method : node.methods) {
-                boolean placement = suffix.endsWith("FastPoissonModifier")
+                boolean placement = template
+                        ? method.name.equals("standsInRiver") && method.desc.equals("(L" + names.level + ";" + names.pos + "[J)Z")
+                        : chance
+                        ? method.name.equals("getValue") && method.desc.equals("(L" + worldgen + "feature/chance/ChanceContext;" + names.feature + ")F")
+                        : suffix.endsWith("FastPoissonModifier")
                         ? method.name.equals(names.positions) && method.desc.equals("(" + names.placement
                                 + names.random + names.pos + ")Ljava/util/stream/Stream;")
                         : suffix.endsWith("UndergroundFeatureEnclosure")
@@ -44,7 +52,7 @@ public final class FreeTerraForgedDecorationTransformer {
                     if (!(last instanceof MethodInsnNode state)
                             || !call(state, Opcodes.INVOKEVIRTUAL, names.chunks, names.getState, "()L" + names.state + ";")) continue;
                     method.instructions.set(level, new MethodInsnNode(Opcodes.INVOKESTATIC, API,
-                            "randomState", "(" + OBJECT + ")" + OBJECT, false));
+                            template || chance ? "positionState" : "randomState", "(" + OBJECT + ")" + OBJECT, false));
                     method.instructions.remove(chunks);
                     method.instructions.set(state, new TypeInsnNode(Opcodes.CHECKCAST, names.state));
                     changed++;

@@ -29,6 +29,7 @@ final class PredictionDecorationLevel extends FeatureStampLevel {
     private static final int BIOME_QUERY_CACHE_SIZE = 1 << 15;
     private final ClientTerrainSampler terrain;
 
+    @Override public boolean atWorldPositions() { return true; }
     @Override public net.minecraft.resources.Identifier predictionDimension() { return terrain.profile().dimension(); }
     private final ClientTerrainSampler context;
     private PredictionStructureTemplates templateManager;

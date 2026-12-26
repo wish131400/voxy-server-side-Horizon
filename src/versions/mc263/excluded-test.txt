@@ -8,3 +8,4 @@ dev/xantha/vss/client/prediction/DensityMemoCompatTest.java
 dev/xantha/vss/client/prediction/JavaDensityCompilationBenchmark.java
 dev/xantha/vss/client/prediction/JavaDensityOptimizationTest.java
 dev/xantha/vss/client/prediction/PackagedDensityCompilerTest.java
+dev/xantha/vss/client/prediction/PredictionCompiledClimateTest.java

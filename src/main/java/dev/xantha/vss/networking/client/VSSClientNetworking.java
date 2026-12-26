@@ -295,12 +295,12 @@ public final class VSSClientNetworking {
         } else {
             predictionOptionKnown = false;
             lastPredictionActive = false;
-            ModCompat.onDisconnect();
             LodRequestManager manager = requestManager;
             requestManager = null;
             if (manager != null) {
                 manager.disconnect();
             }
+            ModCompat.onDisconnect();
             FarPlayerClientRenderer.clear();
             COLUMN_PROCESSOR.shutdown();
         }
@@ -784,9 +784,7 @@ public final class VSSClientNetworking {
         PREDICTION_CAPABILITY_SYNC.reset();
         predictionOptionKnown = false;
         lastPredictionActive = false;
-        dev.xantha.vss.compat.StrictLodVisibility.reset();
         ClientPredictionState.clear();
-        ModCompat.onDisconnect();
         LodRequestManager manager = requestManager;
         requestManager = null;
         serverEnabled = false;
@@ -799,6 +797,9 @@ public final class VSSClientNetworking {
         if (manager != null) {
             manager.disconnect();
         }
+        // Disconnect must invalidate pending columns before visibility reset retires their tickets.
+        dev.xantha.vss.compat.StrictLodVisibility.reset();
+        ModCompat.onDisconnect();
         ClientLodPresenceCache.flush();
         FarPlayerClientRenderer.clear();
         COLUMN_PROCESSOR.shutdown();

@@ -14,8 +14,11 @@ class FreeTerraForgedDecorationTransformerTest {
     @Test
     @EnabledIfSystemProperty(named="vss.freeTerraForgedJar", matches=".+")
     void releasedPlacementKeepsAlgorithmsAndGetsOnlyReadOnlyContextBridges() throws Exception {
-        int classes = 0, changes = 0;
+        int classes = 0, changes = 0, riverReads = 0;
+        var bridges = new java.util.TreeMap<String, String>();
+        boolean reTerraForged;
         try (var jar = new JarFile(Path.of(System.getProperty("vss.freeTerraForgedJar")).toFile())) {
+            reTerraForged = jar.getEntry("raccoonman/reterraforged/world/worldgen/feature/chance/ElevationChanceModifier.class") != null;
             for (var entry : jar.stream().filter(e -> e.getName().endsWith(".class")).toList()) {
                 var node = new ClassNode();
                 try (var in = jar.getInputStream(entry)) { new ClassReader(in).accept(node, 0); }
@@ -24,17 +27,33 @@ class FreeTerraForgedDecorationTransformerTest {
                     assertEquals(1, replaced, "FTF scree must read the prediction world's RandomState");
                 if (replaced == 0) continue;
                 classes++; changes += replaced;
-                assertEquals(1, replaced, node.name);
+                var river = node.methods.stream().filter(m -> node.name.endsWith("/feature/template/TemplateFeature")
+                        && m.name.equals("standsInRiver") && m.desc.endsWith("[J)Z"))
+                        .findFirst();
+                if (river.isPresent()) {
+                    riverReads++;
+                    assertEquals(1, java.util.stream.StreamSupport.stream(river.get().instructions.spliterator(), false)
+                            .filter(i -> i instanceof MethodInsnNode c && c.owner.endsWith("/FreeTerraForgedDecorationContext")
+                                    && c.name.equals("positionState")).count());
+                }
+                assertEquals(river.isPresent() ? 2 : 1, replaced, node.name);
                 assertEquals(0, FreeTerraForgedDecorationTransformer.instrument(node), "adaptation is idempotent");
                 for (var method : node.methods) {
-                    boolean adapted = java.util.stream.StreamSupport.stream(method.instructions.spliterator(), false)
-                            .anyMatch(i -> i instanceof MethodInsnNode c && c.owner.endsWith("/FreeTerraForgedDecorationContext"));
-                    if (adapted) new Analyzer<>(new BasicVerifier()).analyze(node.name, method);
+                    var bridge = java.util.stream.StreamSupport.stream(method.instructions.spliterator(), false)
+                            .filter(i -> i instanceof MethodInsnNode c && c.owner.endsWith("/FreeTerraForgedDecorationContext"))
+                            .map(i -> ((MethodInsnNode) i).name).findFirst();
+                    bridge.ifPresent(name -> bridges.put(node.name.substring(node.name.lastIndexOf('/') + 1), name));
+                    if (bridge.isPresent()) new Analyzer<>(new BasicVerifier()).analyze(node.name, method);
                 }
             }
         }
         assertTrue(classes >= 1, "released template/poisson classes must expose the verified context contract");
-        assertEquals(classes, changes);
+        assertEquals(classes + riverReads, changes);
+        if (reTerraForged) {
+            // A chance asks about its own place, which a template's origin is not.
+            assertEquals("positionState", bridges.get("BiomeEdgeChanceModifier"));
+            assertEquals("positionState", bridges.get("ElevationChanceModifier"));
+        }
     }
 
     @Test void unknownClassesAndLookalikeCallsAreUntouched() {
@@ -45,4 +64,5 @@ class FreeTerraForgedDecorationTransformerTest {
         node.methods.add(method);
         assertEquals(0, FreeTerraForgedDecorationTransformer.instrument(node));
     }
+
 }

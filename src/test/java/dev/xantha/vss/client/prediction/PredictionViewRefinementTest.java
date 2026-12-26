@@ -152,8 +152,7 @@ class PredictionViewRefinementTest {
             assertEquals(16,f.ready().get(REAR).cellAxis(),"content repair must not also request offscreen quality");
             assertFalse(f.keys("dirtyTiles").contains(REAR));
             f.face(-1);
-            invoke(f.manager,"serviceGenerationWork",new Class<?>[]{int.class,int.class,long.class},0,0,Long.MAX_VALUE);
-            f.awaitIdle();
+            f.nextTick();
             assertEquals(64,f.ready().get(REAR).cellAxis(),"a turn resumes retained native demand without a new request");
             f.keys("dirtyTiles").add(FRONT);
             assertEquals(false,invoke(f.manager,"deferBackground",
@@ -601,6 +600,11 @@ class PredictionViewRefinementTest {
             assertTrue(executor.getQueue().isEmpty());
             assertEquals(0, manager.pendingCount());
             assertEquals(0, executor.getActiveCount(), "preview completion handoffs must also finish");
+        }
+        /** The pass after a completion stops after one millisecond; in the game the next tick picks up what it left. */
+        void nextTick() throws Exception {
+            invoke(manager, "serviceGenerationWork", new Class<?>[]{int.class, int.class, long.class}, 0, 0, Long.MAX_VALUE);
+            awaitIdle();
         }
         @Override public void close() { manager.close(); }
     }

@@ -106,7 +106,28 @@ public final class ClientPredictionState {
         return thread;
     });
 
+    /** Installations handed to the client thread and not run yet. */
+    private static final Set<Runnable> clientTasks = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<>());
+
     private ClientPredictionState() {
+    }
+
+    /**
+     * Runs the installation on the client thread, once. Leaving a world clears Minecraft's task queue before it announces
+     * the logout; what an installation carries (decoder, sampler, open cache) would stay open, so a reset runs what is left.
+     */
+    private static void onClient(Minecraft minecraft, Runnable installation) {
+        clientTasks.add(installation);
+        minecraft.execute(() -> { if (clientTasks.remove(installation)) installation.run(); });
+    }
+
+    /** Client thread, once no queued installation is current any more: each one only closes what it carries. */
+    private static void closeClientTasks() {
+        for (Runnable installation : clientTasks.toArray(Runnable[]::new)) {
+            if (!clientTasks.remove(installation)) continue;
+            try { installation.run(); }
+            catch (RuntimeException failure) { VSSLogger.error("VSS prediction could not close an outdated installation", failure); }
+        }
     }
 
     private static final PredictionDimensionProfiles dimensionProfiles = new PredictionDimensionProfiles();
@@ -155,7 +176,7 @@ public final class ClientPredictionState {
                 decoder = ClientWorldgenProfileDecoder.prepare(payload, clientRegistries,
                         () -> generation == DECODE_GENERATION.get(), inputs);
                 var preparedDecoder = decoder;
-                minecraft.execute(() -> {
+                onClient(minecraft, () -> {
                     if (generation != DECODE_GENERATION.get()) {
                         PROFILE_DECODER.execute(preparedDecoder::close);
                         return;
@@ -172,7 +193,8 @@ public final class ClientPredictionState {
                 decoder = null; // The queued installation now owns the session.
             } catch (java.util.concurrent.CancellationException ignored) {
                 // Superseding a profile is not a configuration change.
-            } catch (Exception failure) {
+            } catch (Exception | LinkageError failure) {
+                // Nobody reads this future. An error that a mod's codec raises, such as a missing class, ends here or nowhere.
                 if (generation == DECODE_GENERATION.get()) VSSLogger.error("VSS worldgen profile decode failed", failure);
             } finally {
                 if (decoder != null) decoder.close();
@@ -216,7 +238,7 @@ public final class ClientPredictionState {
                             rust.bindColumnHistory(prepared.storage().directory(sampler));
                         // Placement is prepared by its first admitted worker, independently of terrain startup.
                         PredictionVegetation vegetation = null;
-                        minecraft.execute(() -> {
+                        onClient(minecraft, () -> {
                             if (!active.getAsBoolean() || minecraft.level == null
                                     || !minecraft.level.dimension().equals(dimension) || MANAGERS.get(dimension) != early
                                     || !early.enableGeneration(sampler, vegetation)) {
@@ -251,7 +273,7 @@ public final class ClientPredictionState {
                     }
                     timing.mark("cacheAndManager");
                     long queued = System.nanoTime();
-                    minecraft.execute(() -> {
+                    onClient(minecraft, () -> {
                         if (!active.getAsBoolean()) { manager.close(); return; }
                         // A dimension switch during initialization must not install an unbounded queue of worlds.
                         if (minecraft.level == null || !minecraft.level.dimension().equals(dimension)) {
@@ -275,7 +297,7 @@ public final class ClientPredictionState {
                     try { manager = new PredictionTileManager(dimension, sampler, PredictionMemoryBudget.SHARED, cache); }
                     catch (RuntimeException | Error failure) { cache.close(); throw failure; }
                     earlyManager.set(manager);
-                    minecraft.execute(() -> {
+                    onClient(minecraft, () -> {
                         if (!active.getAsBoolean() || minecraft.level == null
                                 || !minecraft.level.dimension().equals(dimension) || earlyManager.get() != manager) {
                             manager.close(); return;
@@ -939,6 +961,7 @@ public final class ClientPredictionState {
         seed = 0L;
         revision = 0L;
         profileReady = false;
+        closeClientTasks();
     }
 
     private static void clearLevelTracking() {

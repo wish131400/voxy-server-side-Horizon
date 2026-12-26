@@ -7,6 +7,7 @@ import dev.xantha.vss.common.worldgen.WorldgenJson;
 /** Publication-time diagnostics and algorithm isolation; no work on frame or sample paths. */
 final class PredictionBackendSelection {
     private PredictionBackendSelection() { }
+    static final String RTF_FEATURES = "rtf-features-r1:";
     /** Owned by one dimension decode, never retained across connections or registry reloads. */
     static final class Snapshot {
         final JsonObject generator;
@@ -73,6 +74,10 @@ final class PredictionBackendSelection {
         if (!staged && generator != null && generator.has("vss_freeterraforged")
                 && generator.get("vss_freeterraforged").getAsBoolean())
             identity = "terrain-surface-context-r2:" + (identity == null ? "legacy" : identity);
+        if (generator != null && generator.has("vss_freeterraforged_variant")
+                && generator.get("vss_freeterraforged_variant").getAsString()
+                        .equals(dev.xantha.vss.common.worldgen.FreeTerraForgedVariant.LEGACY.namespace))
+            identity = RTF_FEATURES + (identity == null ? "legacy" : identity);
         // Keep cached previews produced before the FTF column pass out of the new surface path.
         if (generator != null && generator.has("vss_freeterraforged_runtime"))
             identity = "ftf-runtime-surface-r1:" + identity;

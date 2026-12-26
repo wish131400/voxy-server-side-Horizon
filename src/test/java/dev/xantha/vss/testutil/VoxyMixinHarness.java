@@ -62,6 +62,11 @@ public final class VoxyMixinHarness extends MixinServiceAbstract implements ICla
         return transformer.transformClass(MixinEnvironment.getCurrentEnvironment(), name, bytes);
     }
 
+    /** The merged copy of an applied mixin's inner class, which only the transformer has. Null for any other name. */
+    public byte[] generate(String name) {
+        return transformer.generateClass(MixinEnvironment.getCurrentEnvironment(), name);
+    }
+
     /** Fixture variants are installed before Sponge prepares any target metadata. */
     public void replaceClass(String name, byte[] bytes) {
         if (transformer != null) throw new IllegalStateException("Mixin already prepared");

@@ -37,6 +37,28 @@ public final class TerrainPredictionFixtures {
         return access;
     }
     public static synchronized HolderLookup.Provider sourceLookup() { access(); return sourceLookup; }
+    private static net.minecraft.server.packs.PackResources vanillaResources() {
+        try {
+            var factory = net.minecraft.server.packs.repository.ServerPacksSource.class.getDeclaredMethod("createVanillaPackSource");
+            factory.setAccessible(true);
+            return (net.minecraft.server.packs.PackResources) factory.invoke(null);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+    /** A new copy of the registries a server loads from the vanilla data pack: it can be encoded, and a test may change it. */
+    public static RegistryAccess loadServerAccess() {
+        var fallback = RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY);
+        try (var resources = new net.minecraft.server.packs.resources.MultiPackResourceManager(
+                net.minecraft.server.packs.PackType.SERVER_DATA,
+                List.of(vanillaResources()))) {
+            var values = new java.util.LinkedHashMap<net.minecraft.resources.ResourceKey<? extends Registry<?>>, Registry<?>>();
+            fallback.registries().forEach(entry -> values.put(entry.key(), entry.value()));
+            net.minecraft.resources.RegistryDataLoader.load(resources, fallback, net.minecraft.resources.RegistryDataLoader.WORLDGEN_REGISTRIES)
+                    .registries().forEach(entry -> values.put(entry.key(), entry.value()));
+            return new RegistryAccess.ImmutableRegistryAccess(values);
+        }
+    }
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static <T> Registry<T> copy(HolderLookup.RegistryLookup<T> source) {
         var result = new MappedRegistry<T>((net.minecraft.resources.ResourceKey) source.key(), Lifecycle.stable());

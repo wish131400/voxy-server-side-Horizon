@@ -6,6 +6,7 @@ import dev.xantha.vss.common.VSSLogger;
 import dev.xantha.vss.common.worldgen.FreeTerraForgedRuntime;
 import dev.xantha.vss.common.processing.LodByteCompression;
 import dev.xantha.vss.common.worldgen.BlueprintSnapshotEncoding;
+import dev.xantha.vss.common.worldgen.WorldgenFeatureSteps;
 import dev.xantha.vss.networking.payloads.WorldgenProfileS2CPayload;
 import dev.xantha.vss.networking.payloads.WorldgenProfileS2CPayload.DimensionProfile;
 import java.io.IOException;
@@ -178,7 +179,8 @@ final class ClientWorldgenProfileDecoder {
                                 + ": generator supplied no reproducible snapshot (" + profile.generatorType() + ")");
                         continue;
                     }
-                    String unsupported = PredictionWorldgenCapabilities.rejection(generatorRoot);
+                    String unsupported = PredictionWorldgenCapabilities.rejection(generatorRoot, registryRoot,
+                            profile.levelKey().equals(Level.OVERWORLD));
                     if (unsupported != null) {
                         VSSLogger.warn("VSS prediction unavailable for " + profile.dimension() + ": " + unsupported);
                         continue;
@@ -192,6 +194,7 @@ final class ClientWorldgenProfileDecoder {
                                 : decodeBiomeSource(profile, generatorRoot, registries);
                         if (earlyCache) {
                             var cacheSampler = new PredictionCacheSampler(profile, biomeSource, registries.templates());
+                            cacheSampler.bindFeatureNumbering(WorldgenFeatureSteps.identity(generatorRoot, biomeSource, registries.access()));
                             try {
                                 publish(profile, cacheSampler, generatorRoot, registryRoot, registries.ops(), cacheSnapshot, legacyIdentity, active, cacheReady);
                             } catch (RuntimeException failure) {
@@ -374,6 +377,7 @@ final class ClientWorldgenProfileDecoder {
                     () -> RandomState.create(settings, registries.noiseLookup(), profile.seed()));
             dev.xantha.vss.common.worldgen.LithostitchedBiomeSnapshot.restore(generatorRoot, generator.getBiomeSource(),
                     registries.ops(), registries.access(), settings, randomState, profile.seed());
+            String featureNumbering = WorldgenFeatureSteps.restore(generatorRoot, generator, registries.access());
             if (epochBased) {
                 var type = net.minecraft.world.level.dimension.DimensionType.DIRECT_CODEC
                         .parse(registries.ops(), generatorRoot.get("vss_dimension_type")).getOrThrow();
@@ -390,6 +394,7 @@ final class ClientWorldgenProfileDecoder {
                     profile, generator, randomState, heights, registries, clientRegistries, owner) : new ClientTerrainSampler(
                     profile.seed(), profile, generator, randomState, heights, settings.seaLevel(),
                     registries, clientRegistries);
+            sampler.bindFeatureNumbering(featureNumbering);
             sampler.bindDimensionType(generatorRoot, registries.ops());
             // Epic Terrain uses height-dependent cache_2d nodes. Its surface needs
             // NoiseChunk's evaluation order, including when no native library loads.

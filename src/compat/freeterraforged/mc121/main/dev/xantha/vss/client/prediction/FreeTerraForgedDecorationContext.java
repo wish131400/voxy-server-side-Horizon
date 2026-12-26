@@ -1,5 +1,6 @@
 package dev.xantha.vss.client.prediction;
 
+import dev.xantha.vss.client.prediction.feature.FeatureStampLevel;
 import java.io.ByteArrayInputStream;
 import java.lang.reflect.Proxy;
 import java.util.List;
@@ -25,6 +26,11 @@ public final class FreeTerraForgedDecorationContext {
         var owner = context(world);
         if (owner != null) return owner.randomStateContext();
         return ((WorldGenLevel) world).getLevel().getChunkSource().randomState();
+    }
+
+    /** A synthetic template origin has no climate or rivers. Use the sampler only at true world positions. */
+    public static Object positionState(Object world) {
+        return world instanceof FeatureStampLevel stamp && !stamp.atWorldPositions() ? null : randomState(world);
     }
 
     public static Object templateServer(Object world, Class<?> api) {
