@@ -4,9 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.xantha.vss.testutil.MinecraftTestBootstrap;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 class PlayerRequestStateTest {
+    @BeforeAll static void bootstrap() { MinecraftTestBootstrap.initialize(); }
+
     @Test void disjointLandingDropsOldPreloadsWithoutRetiringNewScans() {
         var state = new PlayerRequestState();
         var level = net.minecraft.world.level.Level.OVERWORLD;

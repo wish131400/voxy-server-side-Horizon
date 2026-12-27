@@ -99,7 +99,7 @@ class VoxyServerLodClientCompatTest {
     }
 
     @Test void partialDecodeRejectedNativeWorkAndQueueDropsNeverConfirmMissingAir() throws Throwable {
-        for (int scenario = 0; scenario < 4; scenario++) {
+        for (int scenario = 0; scenario < 5; scenario++) {
             try (Rig rig = new Rig()) {
                 Object scope = rig.begin(0, -4, 2);
                 Object first = rig.section(-4);
@@ -110,6 +110,11 @@ class VoxyServerLodClientCompatTest {
                         Object worker = VoxyIngestTracker.enterWorker();
                         VoxyIngestTracker.workerTask(second);
                         VoxyIngestTracker.workerFailed(worker, new IllegalStateException("native conversion failed"));
+                    } else if (scenario == 4) {
+                        // A worker can return without ever calling WorldUpdater.insertUpdate.
+                        Object worker = VoxyIngestTracker.enterWorker();
+                        VoxyIngestTracker.workerTask(second);
+                        VoxyIngestTracker.finishWorker(worker);
                     } else rig.finish(second);
                 }
                 rig.finish(first);
@@ -269,7 +274,7 @@ class VoxyServerLodClientCompatTest {
         }
 
         Object section(int y) throws Throwable {
-            Object task = new Object();
+            Object task = new NativeSection(y);
             assertTrue(VoxyServerLodClientCompat.ingestNativeSection(engine, mock(LevelChunkSection.class),
                     10, y, 0, null, null, true, () -> {
                         assertTrue(VoxyIngestControl.isServerIngestActive());
@@ -281,12 +286,22 @@ class VoxyServerLodClientCompatTest {
 
         void finish(Object task) {
             Object worker = VoxyIngestTracker.enterWorker();
-            VoxyIngestTracker.workerTask(task); VoxyIngestTracker.finishWorker(worker);
+            try {
+                VoxyIngestTracker.workerTask(task);
+                VoxyIngestTracker.committed(engine, task);
+            } finally {
+                VoxyIngestTracker.finishWorker(worker);
+            }
         }
         void runClient() { List.copyOf(clientQueue).forEach(Runnable::run); clientQueue.clear(); }
         @Override public void close() {
             VoxyIngestTracker.reset(); prediction.close(); compat.close(); VSSApi.bindClientSession(oldSession);
         }
+    }
+
+    public static final class NativeSection {
+        public final int x = 10, y, z = 0;
+        NativeSection(int y) { this.y = y; }
     }
 
     private static final class NativeSession {

@@ -39,6 +39,8 @@ public record ClientColumnSample(
     public static final int FLAG_SNOW = 1;
     public static final int FLAG_ICE = 1 << 1;
     public static final int FLAG_TREE_HERE = 1 << 2;
+    /** Surface material placed by the prediction disk pass, removable at coarse LODs. */
+    static final int FLAG_BED_PATCH = 1 << 13;
     public static final int FLAG_CAPTURED = 1 << 30;
     public static final int FLAG_NO_SURFACE = 1 << 29;
     /** No underground occupancy was sampled. Exterior rendering may close the heightfield;
@@ -50,6 +52,15 @@ public record ClientColumnSample(
     public static final int FLAG_DISPLAY = 1 << 26;
     /** Basic coverage has not executed runtime surface hooks, even at the final grid resolution. */
     public static final int FLAG_SURFACE_PENDING = 1 << 16;
+    // Only valid for exterior rendering within this request, including its suspended slices.
+    private static final int FLAG_EXTERIOR_ONLY = 1 << 14;
+    boolean exteriorOnly() { return (flags & FLAG_EXTERIOR_ONLY) != 0; }
+    ClientColumnSample forExterior() {
+        return new ClientColumnSample(surfaceY, fluidY, biomeIndex, topBlockIndex, structureIndex,
+                treeKind, treeDensity, treeHeight, fluid, flags | FLAG_EXTERIOR_ONLY, groundFeatureKind,
+                underBlockIndex, deepBlockIndex, surfaceBottom, lowerTop, lowerBottom, spanFloor, volume);
+    }
+
     /** Renderable as preview, but must pass the current distance and step gate again on reuse. */
     static final int FLAG_SPARSE_PREVIEW = 1 << 15;
     boolean sparsePreview() { return (flags & FLAG_SPARSE_PREVIEW) != 0; }
@@ -99,6 +110,12 @@ public record ClientColumnSample(
     ClientColumnSample withBiomeIndex(int index) {
         return index == biomeIndex ? this : new ClientColumnSample(surfaceY, fluidY, index, topBlockIndex,
                 structureIndex, treeKind, treeDensity, treeHeight, fluid, flags, groundFeatureKind,
+                underBlockIndex, deepBlockIndex, surfaceBottom, lowerTop, lowerBottom, spanFloor, volume);
+    }
+
+    ClientColumnSample withFlags(int value) {
+        return value == flags ? this : new ClientColumnSample(surfaceY, fluidY, biomeIndex, topBlockIndex,
+                structureIndex, treeKind, treeDensity, treeHeight, fluid, value, groundFeatureKind,
                 underBlockIndex, deepBlockIndex, surfaceBottom, lowerTop, lowerBottom, spanFloor, volume);
     }
 

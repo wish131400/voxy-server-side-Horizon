@@ -680,7 +680,12 @@ def verify(jar, platform, build_id, source, minecraft=None):
         check_class("client/prediction/ClientWorldgenProfileDecoder$Session", "PredictionCacheSampler", "cacheContext")
         check_class("client/prediction/PredictionTileManager", "generationReady", "acceptsGeneration", "enableGeneration")
         check_class("client/prediction/PredictionResources", "retireUnusedSampler")
-        check_class("client/prediction/PredictionVoxelCache", "java/security/DigestInputStream", "voxel record has trailing data")
+        check_class("client/prediction/PredictionVoxelCache", "java/security/MessageDigest", "PredictionRecordInput", "voxel record has trailing data")
+        check_class("client/prediction/PredictionRecordInput", "java/security/MessageDigest", "update", "cache record is truncated")
+        check_class("client/prediction/PredictionBedPatches", "withBed", "reduced")
+        check_class("client/prediction/PredictionSeaIce", "freezeStep", "predictedWater")
+        check_class("client/prediction/ClientColumnSample", "FLAG_BED_PATCH")
+        check_class("compat/transform/LithostitchedNoiseTransformer", "placementState", "NoiseSlopePlacement")
         check_class("networking/client/VSSClientNetworking", "onClientLevelUnload")
         check_class("compat/VoxyCompat$LocalSectionIndex", "settledRegions")
         check_class("compat/VoxyIngestTracker", "realColumnSettled")
@@ -691,13 +696,28 @@ def verify(jar, platform, build_id, source, minecraft=None):
         check_class("compat/VoxyRealIngestAccess", "VoxyRealCoveragePersistence", "ACCESS", "save")
         check_class("compat/VoxyRealIngestAccess$1", "saveSection", "markDirty")
         check_class("compat/VoxyRealCoveragePersistence", "SHA-256", "getWorldId", "loadedSuccessfully")
-        check_class("compat/transform/VoxyStorageTransformer", "vss$coverageSaveBody", "vss$coverageLoadBody", "capture")
+        storage_transformer = check_class("compat/transform/VoxyStorageTransformer", "vss$coverageSave", "vss$coverageLoad", "captureCodec",
+                                         "trackBatch", "vss$coverageBatchAdd", "vss$coverageBatchCommit")
+        require(b"SectionSerializationStorage" not in storage_transformer, "Storage adapter still targets early-loaded config classes")
+        check_class("compat/VoxyRealCoveragePersistence", "captureCodec", "stageBatch", "completeBatch")
         require("dev/xantha/vss/mixin/voxy/PredictionVoxyStoragePlugin.class" not in archive.namelist(),
                 "Storage helper remains in a reserved Mixin package")
-        check_class("mixin/voxy/PredictionVoxyStorageIdentityMixin")
+        # Loom may rewrite @Mixin targets to JVM internal names during remapJar.
+        for suffix, target in (
+            ("Identity", "me.cortex.voxy.client.VoxyClientInstance"),
+            ("", "me.cortex.voxy.common.world.WorldEngine"),
+            ("Save", "me.cortex.voxy.common.world.service.SectionSavingService"),
+            ("Codec", "me.cortex.voxy.common.world.SaveLoadSystem3"),
+        ):
+            data = check_class("mixin/voxy/PredictionVoxyStorage" + suffix + "Mixin", "targets")
+            require(any(b"\x01" + len(name).to_bytes(2, "big") + name.encode() in data
+                        for name in (target, target.replace(".", "/"))), "Missing storage target: " + target)
         strict_config = json.loads(archive.read("vss.strict.mixins.json"))
         require("voxy.PredictionVoxyStorageMixin" in strict_config["client"]
+                and "voxy.PredictionVoxyStorageSaveMixin" in strict_config["client"]
+                and "voxy.PredictionVoxyStorageCodecMixin" in strict_config["client"]
                 and "voxy.PredictionVoxyStorageIdentityMixin" in strict_config["client"], "Real storage hooks absent")
+        check_class("compat/VoxyStorageRun", "flushed", "endIfSettled")
         check_class("compat/VoxyPredictionBridge$Context", "hasSkyLight")
         check_class("compat/VoxyCapacityPlan", "initialCapacity", "capacity")
         check_class("compat/VoxyTraversalCapacity", "getCurrentMaxNodeId", "beforeAdd", "beforeTraversal", "ensureRoots", "ensureQueues")

@@ -12,18 +12,18 @@ class VSSConstantsTest {
         // Current worldgen/template wire format; incompatible peers must not handshake.
         String target = System.getProperty("vss.minecraftTarget", "1.21.11");
         int expectedProtocol = switch (target) {
-            case "1.21.11" -> 54;
-            case "26.1" -> 55;
-            case "26.1.1" -> 56;
-            case "26.1.2" -> 57;
-            case "26.2" -> 58;
-            case "26.3" -> 59;
-            case "1.21.1" -> 60;
-            case "1.20.1" -> 61;
+            case "1.21.11" -> 63;
+            case "26.1" -> 64;
+            case "26.1.1" -> 65;
+            case "26.1.2" -> 66;
+            case "26.2" -> 67;
+            case "26.3" -> 68;
+            case "1.21.1" -> 69;
+            case "1.20.1" -> 70;
             default -> throw new AssertionError("Unverified Minecraft target: " + target);
         };
         assertEquals(expectedProtocol, VSSConstants.PROTOCOL_VERSION);
-        assertEquals(expectedProtocol - 48,
+        assertEquals(expectedProtocol - 63 + 6,
                 dev.xantha.vss.common.processing.EncodedColumnData.SCHEMA_VERSION);
     }
 

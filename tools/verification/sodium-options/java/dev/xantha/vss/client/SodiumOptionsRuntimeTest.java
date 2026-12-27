@@ -21,7 +21,7 @@ import org.junit.jupiter.api.io.TempDir;
 class SodiumOptionsRuntimeTest {
     @TempDir Path configDirectory;
 
-    @Test void actualReleaseBuildsBothPagesAndAppliesAndSavesTheirBindings() throws Exception {
+    @Test void actualReleaseBuildsPagesAndAppliesAndSavesTheirBindings() throws Exception {
         String previous = System.getProperty("vss.configDir");
         System.setProperty("vss.configDir", configDirectory.toString());
         var loader = mock(FabricLoader.class);
@@ -78,6 +78,7 @@ class SodiumOptionsRuntimeTest {
         assertEquals(1, mods.size(), "The real builder must accept the complete VSS option tree");
         Object mod = mods.iterator().next();
         assertEquals("vss", call(mod, "configId"));
+        assertEquals("Voxy Server Side Horizon", call(mod, "name"));
         List<?> pages = (List<?>) call(mod, "pages");
         assertPages(pages, "name");
         // Config applies bindings and invokes the same storage callbacks as Sodium's Apply button.
@@ -87,7 +88,7 @@ class SodiumOptionsRuntimeTest {
         for (Object page : pages) for (Object group : (List<?>) call(page, "groups")) {
             all.addAll((List<?>) call(group, "options"));
         }
-        assertTrue(all.size() >= 10, "Both pages need their actual controls, not empty placeholders");
+        assertTrue(all.size() >= 10, "The pages need their actual controls, not empty placeholders");
         boolean old = VSSClientConfig.CONFIG.enablePrediction;
         Object prediction = all.stream().filter(option -> {
             try { return ((Component) call(option, "getName")).getString()
@@ -150,11 +151,16 @@ class SodiumOptionsRuntimeTest {
     }
 
     private static void assertPages(List<?> pages, String nameMethod) throws Exception {
-        assertEquals(2, pages.size());
-        assertEquals(Component.translatable("vss.voxy_options.sync_title").getString(),
-                ((Component) call(pages.get(0), nameMethod)).getString());
-        assertEquals(Component.translatable("vss.voxy_options.prediction_title").getString(),
-                ((Component) call(pages.get(1), nameMethod)).getString());
+        List<String> expected = new ArrayList<>(List.of("sync_title", "prediction_title"));
+        if (Boolean.TRUE.equals(dev.xantha.vss.client.prediction.PredictionCoreAffinity.diagnostics().get("supported"))) {
+            // Legacy Sodium inserts the CPU page between the two main pages.
+            expected.add(nameMethod.equals("getName") ? 1 : 2, "advanced_cpu");
+        }
+        assertEquals(expected.size(), pages.size());
+        for (int i = 0; i < pages.size(); i++) {
+            assertEquals(Component.translatable("vss.voxy_options." + expected.get(i)).getString(),
+                    ((Component) call(pages.get(i), nameMethod)).getString());
+        }
     }
 
     private static Object findLegacyOption(List<?> pages, String key) throws Exception {

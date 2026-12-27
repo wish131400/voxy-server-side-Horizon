@@ -1,6 +1,5 @@
 package dev.xantha.vss.client.prediction;
 
-import dev.xantha.vss.client.prediction.feature.FeatureStampLevel;
 import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -64,6 +63,11 @@ final class PredictionFarDecoration {
     private final List<Rule> cornerRules;
     final Map<PlacedFeature,List<Choice>> parsed;
     final Map<PlacementModifier,Double> densities;
+    private LithostitchedSlope slopes;
+    private int slopeCount(PlacementModifier slope, int x, int z) {
+        if (slopes == null) slopes = new LithostitchedSlope(context);
+        return slopes.count(slope, x, z);
+    }
     // A cropped edge page must never satisfy a larger footprint, even at another LOD.
     private record SelectionKey(long page, long mask) {}
     final PredictionSharedCache<SelectionKey,SelectionPage> selections;
@@ -103,10 +107,13 @@ final class PredictionFarDecoration {
         Choice(ConfiguredFeature<?,?> feature,double weight,List<Template> models) { this(feature,weight,models,false); }
     }
     /** corner: nothing moves the feature sideways, so the game tries it at the corner of its chunk and nowhere else. */
-    record Rule(long salt,double count,List<Choice> choices,boolean woody,boolean tinyOnly,boolean corner) {
+    record Rule(long salt,double count,List<Choice> choices,boolean woody,boolean tinyOnly,boolean corner,PlacementModifier slope) {
         Rule(long salt,double count,List<Choice> choices,boolean woody) {
+            this(salt,count,choices,woody,null);
+        }
+        Rule(long salt,double count,List<Choice> choices,boolean woody,PlacementModifier slope) {
             this(salt,count,choices,woody,choices.stream().allMatch(c -> c.models.stream()
-                    .allMatch(model -> model.height <= 2 && !model.woody)),choices.stream().allMatch(Choice::corner));
+                    .allMatch(model -> model.height <= 2 && !model.woody)),choices.stream().allMatch(Choice::corner),slope);
         }
     }
     record Anchor(int x,int y,int z,long id,Template model) {}
@@ -246,7 +253,7 @@ final class PredictionFarDecoration {
                     double count=part.stream().mapToDouble(Choice::weight).sum();
                     if(count<=0)continue;
                     boolean woody=part.stream().anyMatch(c->c.models.stream().anyMatch(Template::woody));
-                    rules.add(new Rule(stringHash(name),count,part,woody));
+                    rules.add(new Rule(stringHash(name),count,part,woody,LithostitchedSlope.leading(feature)));
                     replaced.add(feature);
                 }
             }
@@ -296,7 +303,7 @@ final class PredictionFarDecoration {
 
     private List<Choice> parsePlaced(PlacedFeature feature,int depth) {
         checkCurrent();
-        if(depth>12)return List.of();
+        if(depth>12 || depth>0 && LithostitchedSlope.leading(feature)!=null)return List.of();
         var cached=parsed.get(feature);
         if(cached!=null)return cached;
         var result=parsePlacedNew(feature,depth);
@@ -308,7 +315,13 @@ final class PredictionFarDecoration {
         boolean moved=false;
         boolean surface = false;
         PlacementModifier offset = null;
+        var slope = LithostitchedSlope.leading(feature);
         for(var modifier:feature.placement()) {
+            if (modifier == slope) {
+                if (context.randomStateContext() == null) return List.of();
+                slopeCount(slope, 0, 0);
+                continue;
+            }
             if (modifier.getClass() == HeightmapPlacement.class) {
                 if (offset != null) return List.of();
                 surface = true;
@@ -402,6 +415,16 @@ final class PredictionFarDecoration {
             }
             return out;
         }
+        var weighted=LithostitchedWeightedSelector.branches(feature.config());
+        if(weighted!=null) {
+            for(var branch:weighted) {
+                var choices=parsePlaced(branch.feature(),depth+1);
+                // Without templates of every tree the group keeps its three samples below, which can lack some of them.
+                if(choices.isEmpty()){out.clear();break;}
+                for(var choice:choices)out.add(new Choice(choice.feature,choice.weight*branch.share(),choice.models,choice.corner));
+            }
+            if(!out.isEmpty())return out;
+        }
         List<Template> models=templates.computeIfAbsent(feature,this::capture);
         return models.isEmpty()?List.of():List.of(new Choice(feature,1,models,true));
     }
@@ -413,13 +436,7 @@ final class PredictionFarDecoration {
             templateAttempts++;
             long seed=mix(0x4652415254454d50L+variant);
             var soils=new LinkedHashSet<GroundCondition>();
-            var level=new FeatureStampLevel(seed,context.decorationAccess(),Blocks.GRASS_BLOCK.defaultBlockState()) {
-                @Override public ClientTerrainSampler predictionContext() { return context; }
-                @Override public net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> getBiome(BlockPos pos) {
-                    return context.noiseBiome(net.minecraft.core.QuartPos.fromBlock(pos.getX()),
-                            net.minecraft.core.QuartPos.fromBlock(pos.getY()),net.minecraft.core.QuartPos.fromBlock(pos.getZ()));
-                }
-                @Override public net.minecraft.resources.ResourceLocation predictionDimension() { return context.profile().dimension(); }
+            var level=new PredictionTemplateStampLevel(seed,context,Blocks.GRASS_BLOCK.defaultBlockState(),false) {
                 @Override public boolean isStateAtPosition(BlockPos p,java.util.function.Predicate<BlockState> predicate) {
                     boolean result=super.isStateAtPosition(p,predicate);
                     if(p.getY()==GROUND_Y-1 && !placed().containsKey(p) && !GroundCondition.replacingSoil())soils.add(new GroundCondition(predicate,result));
@@ -523,7 +540,8 @@ final class PredictionFarDecoration {
             // Each rule owns its random stream. A discarded rule cannot shift another tree.
             if(rule.corner || omitTiny && rule.tinyOnly)continue;
             long cellHash=mix(root^rule.salt);
-            int candidates=densityPlacements(rule.count*25.0/256.0,cellHash);
+            double count = rule.slope == null ? rule.count : rule.count * slopeCount(rule.slope, anchorX, anchorZ);
+            int candidates=densityPlacements(count*25.0/256.0,cellHash);
             for(int candidate=0;candidate<candidates;candidate++) {
                 checkCurrent();long hash=candidate==0?cellHash:mix(cellHash^candidate*0x632be59bd9b4e019L);
                 int x=candidate==0?anchorX:cx*5+(int)Long.remainderUnsigned(mix(hash^11),5)-2;
@@ -556,7 +574,8 @@ final class PredictionFarDecoration {
             checkCurrent();
             long hash=mix(root^rule.salt);
             // Repeated attempts meet at the same block, where one plant stands at most.
-            if(densityPlacements(Math.min(1,rule.count),hash)==0)continue;
+            double count = rule.slope == null ? rule.count : rule.count * slopeCount(rule.slope, x, z);
+            if(densityPlacements(Math.min(1,count),hash)==0)continue;
             if(support==null) {
                 support=previewGround==null ? anchorGround.sample(x,z,this::checkCurrent) : previewGround.sample(x,z);
                 if(previewGround==null)anchorSamples++;

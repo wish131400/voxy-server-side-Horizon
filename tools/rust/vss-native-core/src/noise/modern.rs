@@ -141,7 +141,7 @@ impl Noise {
             data.push(layer.amplitude.to_bits());
             data.push(u32::from(layer.smear.is_some()));
             double(data, layer.smear.unwrap_or(0.));
-            data.extend(layer.noise.p.iter().map(|v| *v as u32));
+            data.extend(layer.noise.vulkan_permutation());
         }
         (offset, self.layers.len())
     }

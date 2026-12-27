@@ -192,7 +192,8 @@ public class FeatureStampLevel implements WorldGenLevel, dev.xantha.vss.client.p
         return top;
     }
 
-    @Override public int getMinY() { return MIN_Y; }
+    @Override public int getMinY() { return stampMinY(); }
+    public int stampMinY() { return MIN_Y; }
     @Override public int getHeight() { return HEIGHT; }
     @Override public int getSeaLevel() { return SEA_LEVEL; }
     @Override public RandomSource getRandom() { return random; }
@@ -237,7 +238,21 @@ public class FeatureStampLevel implements WorldGenLevel, dev.xantha.vss.client.p
     @Override public Holder<Biome> getUncachedNoiseBiome(int x, int y, int z) { throw unsupported("biome"); }
     @Override public Holder<Biome> getNoiseBiome(int x, int y, int z) { throw unsupported("biome"); }
     @Override public ChunkAccess getChunk(int x, int z, ChunkStatus status, boolean create) {
+        return stampChunk(x, z);
+    }
+
+    protected ChunkAccess stampChunk(int x, int z) {
         throw unsupported("getChunk");
+    }
+
+    protected final ChunkAccess newStampChunk(int x, int z) {
+        return new net.minecraft.world.level.chunk.ProtoChunk(new net.minecraft.world.level.ChunkPos(x, z),
+                net.minecraft.world.level.chunk.UpgradeData.EMPTY, this,
+                net.minecraft.world.level.chunk.PalettedContainerFactory.create(access), null) {
+            @Override public BlockState getBlockState(BlockPos pos) {
+                return FeatureStampLevel.this.getBlockState(pos);
+            }
+        };
     }
     @Override public ChunkSource getChunkSource() { throw unsupported("getChunkSource"); }
     @Override public BlockGetter getChunkForCollisions(int x, int z) { throw unsupported("collisions"); }

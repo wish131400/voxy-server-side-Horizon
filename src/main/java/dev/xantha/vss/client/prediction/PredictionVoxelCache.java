@@ -20,7 +20,8 @@ final class PredictionVoxelCache {
     static final int VERSION = 12;
     // Only final templates use this schema. Bump it if placement semantics change.
     static final int CROWNS_ONLY_VERSION = 13;
-    static final int TEMPLATE_VERSION = 19;
+    // Version 20 replants weighted selectors, including on tiles without cities.
+    static final int TEMPLATE_VERSION = 20;
     static boolean templateVersion(int version) {
         return version >= CROWNS_ONLY_VERSION && version <= TEMPLATE_VERSION;
     }
@@ -61,7 +62,8 @@ final class PredictionVoxelCache {
     static final java.util.regex.Pattern CONTENT_ROUTE = java.util.regex.Pattern.compile(
             "session-block-mappings-r1:(?:aquifer-material-r1:density-preview-height-r1:)?"
             + "(?:ftf-runtime-surface-r1:)?(?:" + PredictionBackendSelection.RTF_FEATURES + ")?(?:terrain-surface-context-r2:)?"
-            + "(?:worldgen-compat-r2|staged-worldgen-r4):([0-9a-f]{64}):[0-9a-f]{64}");
+            + "(?:" + PredictionBackendSelection.COMPAT_WORLDGEN + "|" + PredictionBackendSelection.STAGED_WORLDGEN
+            + "):([0-9a-f]{64}):[0-9a-f]{64}");
     // PredictionLodContext.cacheIdentity ends every LOD source's namespace with the digests of its generator and registries.
     private static final java.util.regex.Pattern LOD_ROUTE = java.util.regex.Pattern.compile(
             "session-block-mappings-r1:.+:capture-palette-r2:.*:-?[0-9]+:[0-9]+:([0-9a-f]{64}):[0-9a-f]{64}");
@@ -354,15 +356,16 @@ final class PredictionVoxelCache {
         }
     }
 
-    static Data read(DataInputStream in, PredictionTileKey key, int settings, byte[] identity, byte[] catalog,
+    /** The record must be the rest of the stream: the body is read ahead. */
+    static Data read(DataInputStream stream, PredictionTileKey key, int settings, byte[] identity, byte[] catalog,
                      PredictionDiskCache disk, int version) throws IOException {
-        int axis = count(in.readInt(), 64);
+        int axis = count(stream.readInt(), 64);
         if (axis == 0 || (axis & (axis-1)) != 0) throw new IOException("voxel axis invalid");
-        int storedSettings = in.readInt();
+        int storedSettings = stream.readInt();
         boolean legacyPreview = storedSettings != settings && (storedSettings | SURFACE_PREVIEW_VERSION) == settings;
         if (storedSettings != settings && !legacyPreview) throw new Incompatible("voxel settings changed", true);
-        if (!Arrays.equals(identity, in.readNBytes(32))) throw new Incompatible("voxel world or tag identity changed", false);
-        byte[] storedCatalog = in.readBoolean() ? in.readNBytes(32) : null;
+        if (!Arrays.equals(identity, stream.readNBytes(32))) throw new Incompatible("voxel world or tag identity changed", false);
+        byte[] storedCatalog = stream.readBoolean() ? stream.readNBytes(32) : null;
         boolean renumbered = !Arrays.equals(catalog, storedCatalog);
         if (renumbered && !Arrays.equals(templateHalf(catalog), templateHalf(storedCatalog)))
             throw new Incompatible("voxel template catalog changed", false);
@@ -372,7 +375,7 @@ final class PredictionVoxelCache {
         try { digest = MessageDigest.getInstance("SHA-256"); }
         catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
         digest.update(java.nio.ByteBuffer.allocate(41).putInt(axis).array());
-        in = new DataInputStream(new BufferedInputStream(new java.security.DigestInputStream(in, digest),32*1024));
+        var in = new PredictionRecordInput(stream, digest);
         int span = in.readInt(), expected = VssLodLayout.BASE_TILE_BLOCKS << key.lod();
         if (span != expected || span % axis != 0) throw new Incompatible("voxel layout changed", false);
         boolean complete = in.readBoolean(); int cities = in.readInt();
@@ -447,7 +450,7 @@ final class PredictionVoxelCache {
                 columns,boxes.build(),palette.bytes(),complete,cities,null,templates,decorationStep,templateFeatures);
         if (templates && !validTemplates(tile)) throw new IOException("invalid template partition or resolution");
         var data = new Data(tile,heights,ground,samples,bounds,null,refinement,templates);
-        if (in.read() != -1) throw new IOException("voxel record has trailing data");
+        if (!in.ended()) throw new IOException("voxel record has trailing data");
         // Version 19 plants trees in other places than all earlier ones, with or without a city.
         if (templates && version < TEMPLATE_VERSION)
             return data.forMode(false);

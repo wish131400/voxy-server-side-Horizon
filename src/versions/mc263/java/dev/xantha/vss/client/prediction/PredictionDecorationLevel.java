@@ -32,6 +32,7 @@ final class PredictionDecorationLevel extends FeatureStampLevel {
     @Override public boolean atWorldPositions() { return true; }
     @Override public net.minecraft.resources.Identifier predictionDimension() { return terrain.profile().dimension(); }
     private final ClientTerrainSampler context;
+    @Override public ClientTerrainSampler predictionContext() { return context; }
     private PredictionStructureTemplates templateManager;
 
     PredictionStructureTemplates templateManager() {

@@ -29,9 +29,6 @@ final class PredictionDecorationLevel extends FeatureStampLevel {
     private static final int BIOME_QUERY_CACHE_SIZE = 1 << 15;
     private final ClientTerrainSampler terrain;
     private final ClientTerrainSampler context;
-    net.minecraft.world.level.levelgen.RandomState predictionRandomState() {
-        return context.randomStateContext();
-    }
     @Override public ClientTerrainSampler predictionContext() { return context; }
     @Override public boolean atWorldPositions() { return true; }
     byte[] featureTemplateBytes(net.minecraft.resources.ResourceLocation resource) {

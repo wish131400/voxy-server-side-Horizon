@@ -79,7 +79,17 @@ public final class VoxyMixinHarness extends MixinServiceAbstract implements ICla
     @Override public IClassProvider getClassProvider() { return this; }
     @Override public IClassBytecodeProvider getBytecodeProvider() { return this; }
     @Override public ITransformerProvider getTransformerProvider() { return null; }
-    @Override public IClassTracker getClassTracker() { return null; }
+    private final Set<String> loadedClasses = new HashSet<>();
+    /** Models classes loaded by another mod's config plugin before VSS prepares its mixins. */
+    public void markLoaded(String name) { loadedClasses.add(name.replace('/', '.')); }
+
+    @Override public IClassTracker getClassTracker() {
+        return new IClassTracker() {
+            @Override public void registerInvalidClass(String name) { }
+            @Override public boolean isClassLoaded(String name) { return loadedClasses.contains(name); }
+            @Override public String getClassRestrictions(String name) { return ""; }
+        };
+    }
     @Override public IMixinAuditTrail getAuditTrail() { return null; }
     @Override public Collection<String> getPlatformAgents() { return List.of(); }
     @Override public IContainerHandle getPrimaryContainer() { return new ContainerHandleVirtual("VSS ingest tests"); }

@@ -8,4 +8,8 @@ final class PredictionTestBiomeEffects {
         return new BiomeSpecialEffects.Builder().fogColor(0).skyColor(0)
                 .waterFogColor(0).waterColor(0).build();
     }
+
+    static boolean cold(net.minecraft.world.level.biome.Biome biome, net.minecraft.core.BlockPos water, int seaLevel) {
+        return biome.coldEnoughToSnow(water);
+    }
 }

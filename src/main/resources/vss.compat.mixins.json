@@ -22,6 +22,7 @@
     "minecraft.TrackedEntitySeenByAccessor"
   ],
   "client": [
+    "worldgen.LithostitchedPlacementNoiseMixin",
     "worldgen.C2meSplineSupportMixin",
     "client.WorldWeaverPredictionRegistryMixin",
     "client.PredictionStructureTerrainMixin",

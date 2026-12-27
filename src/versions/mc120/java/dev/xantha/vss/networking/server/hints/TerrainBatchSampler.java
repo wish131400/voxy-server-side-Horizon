@@ -5,7 +5,6 @@ import static dev.xantha.vss.common.LegacyEntries.pollFirstEntry;
 import dev.xantha.vss.common.processing.EncodedColumnData;
 import dev.xantha.vss.networking.payloads.TerrainBatchS2CPayload;
 import dev.xantha.vss.networking.payloads.TerrainHintS2CPayload.Point;
-import dev.xantha.vss.networking.server.VSSServerNetworking;
 import dev.xantha.vss.networking.server.hints.TerrainDemandQueue.Grid;
 import dev.xantha.vss.networking.server.hints.TerrainHintIndex.Entry;
 import java.nio.file.Path;
@@ -155,11 +154,11 @@ final class TerrainBatchSampler {
                         if (data == null) {
                             // Only a positive observation from the real-column index authorizes a source read.
                             if (e.version <= 0 || server == null || server.isSameThread() || index.get(k) != e) continue;
-                            if (reads >= 1 || VSSServerNetworking.hintReadPressure()) continue;
+                            if (reads >= 1 || TerrainHintService.access().hintReadPressure()) continue;
                             if (!disk.tryAcquire()) continue;
                             try {
                                 reads++;
-                                data = VSSServerNetworking.cachedForMap(server, k.dimension(), k.x(), k.z());
+                                data = TerrainHintService.access().cachedForMap(server, k.dimension(), k.x(), k.z());
                             } finally { disk.release(); }
                         }
                         columns++;

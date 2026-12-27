@@ -203,6 +203,8 @@ public final class VoxyPredictionPlugin implements IMixinConfigPlugin {
             "e525a19803d0589d9c2a7c03d7e797e67b0bd4489d063600801cffc8e812790e",
             "37eedd25cbbb473b74d026e99bf657688d1ba77202e69df4edb00d974cc3b039");
     @Override public void preApply(String target, ClassNode node, String mixin, IMixinInfo info) {
+        if (mixin.endsWith(".LithostitchedPlacementNoiseMixin"))
+            dev.xantha.vss.compat.transform.LithostitchedNoiseTransformer.instrument(node);
         if (mixin.endsWith(".VoxyResidencyMixin"))
             dev.xantha.vss.compat.transform.VoxyResidencyTransformer.instrument(node);
         if (mixin.endsWith(".VoxyQuadUploadMixin"))

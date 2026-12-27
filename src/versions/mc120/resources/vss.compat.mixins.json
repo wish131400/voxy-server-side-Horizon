@@ -23,6 +23,7 @@
     "minecraft.TrackedEntitySeenByAccessor"
   ],
   "client": [
+    "worldgen.LithostitchedPlacementNoiseMixin",
     "client.WorldWeaverPredictionRegistryMixin",
     "client.PredictionStructureTerrainMixin",
     "client.CappedProcessorPredictionSeedMixin",

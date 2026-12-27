@@ -41,7 +41,7 @@ final class PredictionParentLod {
     // pending bit still get a full column check on the reduction worker.
     static boolean usableChild(PredictionTile child, PredictionTileKey key, int span, int step) {
         return child != null && key.equals(child.key()) && !child.scopeOnly()
-                && !child.data().hintedTerrain && child.data().surfaceRefinement == null
+                && !child.data().hintedTerrain && !child.data().exteriorOnly && child.data().surfaceRefinement == null
                 && !Boolean.TRUE.equals(child.data().surfacePending)
                 && child.spanBlocks() == span && child.spacingBlocks() > 0
                 && step % child.spacingBlocks() == 0;
@@ -68,7 +68,10 @@ final class PredictionParentLod {
         return new Input(parent, axis, children, sources);
     }
 
-    static Result reduce(Input input) {
+    static Result reduce(Input input) { return reduce(input, null); }
+
+    /** @param sampler the one that made the children, or null to take their columns as they are */
+    static Result reduce(Input input, ClientTerrainSampler sampler) {
         // Validate columns on the worker too. The manager's capture lock only
         // protects references/versions, never a full-grid walk.
         // This is a DISPLAY reduction, not admission to the exact sample cache.
@@ -77,7 +80,7 @@ final class PredictionParentLod {
         // aggregate preserves provenance and always adds FLAG_PARENT_LOD, so
         // these columns remain unusable for exact terrain and decoration.
         for (var child : input.children()) {
-            if (child.data().hintedTerrain || PredictionSurfaceRefinement.pending(child)) return null;
+            if (child.data().hintedTerrain || child.data().exteriorOnly || PredictionSurfaceRefinement.pending(child)) return null;
             for (var sample : child.samples()) if (sample == null) return null;
         }
         int axis = input.axis(), grid = axis + 2;
@@ -87,7 +90,7 @@ final class PredictionParentLod {
         for (int z = 1; z < grid; z++) {
             if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
             for (int x = 1; x < grid; x++)
-                result[z * grid + x] = aggregate(input.children(), (x - 1) * step, (z - 1) * step, span, step);
+                result[z * grid + x] = aggregate(input.children(), (x - 1) * step, (z - 1) * step, span, step, sampler);
             result[z * grid] = result[z * grid + 1];
         }
         System.arraycopy(result, grid, result, 0, grid);
@@ -133,7 +136,7 @@ final class PredictionParentLod {
         return new Result(result, new Proof(s[0], s[1], s[2], s[3], error, sealedEdges));
     }
 
-    private static ClientColumnSample aggregate(PredictionTile[] children, int x, int z, int span, int step) {
+    private static ClientColumnSample aggregate(PredictionTile[] children, int x, int z, int span, int step, ClientTerrainSampler sampler) {
         // An even parent axis puts every half-open footprint in one quadrant.
         // Walk its actual grid rather than probing coarse siblings at the finest stride.
         int half = span / 2, dx = x >= half ? 1 : 0, dz = z >= half ? 1 : 0;
@@ -150,7 +153,7 @@ final class PredictionParentLod {
                 if (candidate.hasSurface() && (!selected.hasSurface() || candidate.surfaceY() > selected.surfaceY()))
                     selected = candidate;
             }
-        var s = selected;
+        var s = sampler == null ? selected : sampler.reducedWater(selected, step);
         return new ClientColumnSample(s.surfaceY(), s.fluidY(), s.biomeIndex(), s.topBlockIndex(), s.structureIndex(),
                 s.treeKind(), s.treeDensity(), s.treeHeight(), s.fluid(),
                 (s.flags() & ~ClientColumnSample.FLAG_CAPTURED) | ClientColumnSample.FLAG_PARENT_LOD

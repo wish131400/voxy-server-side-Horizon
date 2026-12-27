@@ -120,7 +120,7 @@ def derive(original, destination, minimum, build_id, config_snapshot):
         return record
 
 
-def publish(root, base, output, build_id):
+def publish(root, base, output, build_id, *, with_zip=False):
     manifest = json.loads((base / "manifest.json").read_text())
     target_minima = minima(root)
     snapshot = {name: sha((root / name).read_bytes()) for name in CONFIG_FILES}
@@ -146,17 +146,19 @@ def publish(root, base, output, build_id):
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         (stage / "dependency-snapshot.json").write_text(json.dumps(release, indent=2) + "\n", encoding="utf-8")
         shutil.copy2(base / "source-snapshot.json", stage / "source-snapshot.json")
-        bundle = stage / ("vss-" + manifest["version"] + ".zip")
-        with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as zip:
-            for item in manifest["artifacts"]:
-                name = item["jar"]
-                target = item["dependencyUpdate"]["minecraft"]
-                zip.write(stage / name, "fabric-" + target + "/" + name)
-            for name in ("manifest.json", "source-snapshot.json", "dependency-snapshot.json"):
-                zip.write(stage / name, name)
-            zip.write(root / "LICENSE", "LICENSE")
-            zip.write(root / "README.md", "README.md")
-        names = [item["jar"] for item in manifest["artifacts"]] + [bundle.name]
+        names = [item["jar"] for item in manifest["artifacts"]]
+        if with_zip:
+            bundle = stage / ("vss-" + manifest["version"] + ".zip")
+            with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as zip:
+                for item in manifest["artifacts"]:
+                    name = item["jar"]
+                    target = item["dependencyUpdate"]["minecraft"]
+                    zip.write(stage / name, "fabric-" + target + "/" + name)
+                for name in ("manifest.json", "source-snapshot.json", "dependency-snapshot.json"):
+                    zip.write(stage / name, name)
+                zip.write(root / "LICENSE", "LICENSE")
+                zip.write(root / "README.md", "README.md")
+            names.append(bundle.name)
         (stage / "SHA256SUMS.txt").write_text("".join(sha((stage / name).read_bytes()) + "  " + name + "\n" for name in names))
         # Validate every output before making any of the staged artifacts visible.
         for path in stage.iterdir():
@@ -170,8 +172,9 @@ if __name__ == "__main__":
     parser.add_argument("--base-directory", required=True, type=Path)
     parser.add_argument("--output-directory", required=True, type=Path)
     parser.add_argument("--build-id", required=True)
+    parser.add_argument("--with-zip", action="store_true", help="Include the optional release ZIP")
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", args.build_id):
         parser.error("Build ID must be a simple identifier")
-    result = publish(args.root.resolve(), args.base_directory.resolve(), args.output_directory.resolve(), args.build_id)
+    result = publish(args.root.resolve(), args.base_directory.resolve(), args.output_directory.resolve(), args.build_id, with_zip=args.with_zip)
     print(json.dumps(result, indent=2))

@@ -75,16 +75,18 @@ class LegacyNetworkingTest {
             VSSNetworking.register();
             VSSClientPacketHandlers.registerFabricReceivers();
             assertEquals(Set.of("handshake", "batch_chunk_request", "cancel_request", "bandwidth_update",
-                    "region_presence", "lost_city_hints_request", "structure_template_request"), paths(c2s.keySet()));
+                    "region_presence", "lost_city_hints_request", "structure_template_request",
+                    "terrain_demand_v2", "terrain_region_request_v1"), paths(c2s.keySet()));
             assertEquals(Set.of("session_config", "batch_response", "dirty_columns", "voxel_column", "far_players",
                     "handshake_request", "worldgen_profile", "worldgen_profile_fragment", "lost_city_hints",
-                    "structure_template_fragment"), paths(s2c.keySet()));
+                    "structure_template_fragment", "lod_anchor", "terrain_batch_v2", "terrain_hint_v1", "terrain_region_result_v1"),
+                    paths(s2c.keySet()));
             serverLogin.verify(() -> ServerLoginNetworking.registerGlobalReceiver(eq(ServerIdentityS2CPayload.TYPE.id()),
                     any(ServerLoginNetworking.LoginQueryResponseHandler.class)));
             var codecsField = VSSNetworking.class.getDeclaredField("CODECS");
             codecsField.setAccessible(true);
             var codecs = (Map<?, ?>) codecsField.get(null);
-            assertEquals(18, codecs.size());
+            assertEquals(24, codecs.size());
             var all = new HashSet<>(c2s.keySet()); all.addAll(s2c.keySet()); all.add(ServerIdentityS2CPayload.TYPE.id());
             assertEquals(all, codecs.keySet());
 
