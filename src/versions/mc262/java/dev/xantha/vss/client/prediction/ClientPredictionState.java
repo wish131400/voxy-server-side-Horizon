@@ -448,6 +448,10 @@ public final class ClientPredictionState {
                 manager.tickCityHints(player.getBlockX() >> 4, player.getBlockZ() >> 4);
             double pixelsPerBlock = PredictionRenderer.basePixelsPerBlock(minecraft);
             var camera = minecraft.gameRenderer.mainCamera().position();
+            if (manager.sampler() instanceof PredictionExteriorGrid && manager.sampler().stagedSurface()) {
+                var eye = net.minecraft.core.BlockPos.containing(camera);
+                manager.setExteriorView(level.hasChunkAt(eye) && level.canSeeSky(eye));
+            }
             var look = minecraft.gameRenderer.mainCamera().forwardVector();
             var target = minecraft.gameRenderer.mainRenderTarget();
             manager.setWorkView(PredictionWorkView.of(camera.x, camera.y, camera.z,

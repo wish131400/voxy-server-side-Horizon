@@ -39,11 +39,18 @@ impl Terrain {
                 }
                 let (bx, bz) = (x0 + 16 * x as i32, z0 + 16 * z as i32);
                 let job = self.job(bx, bz, false)?;
-                let Some(stack) =
-                    self.graph
-                        .dense_workspace(self.final_density, bx, bz, &job.scratch)
-                else {
-                    return Ok(None);
+                // Modern density uses the chunk's f32 volume. Its cells must
+                // follow the same evaluation as fill_chunk, never the f64 plan.
+                let stack = if self.graph.is_modern() {
+                    None
+                } else {
+                    let Some(stack) =
+                        self.graph
+                            .dense_workspace(self.final_density, bx, bz, &job.scratch)
+                    else {
+                        return Ok(None);
+                    };
+                    Some(stack)
                 };
                 jobs.push((job, stack));
             }
@@ -80,7 +87,12 @@ impl Terrain {
                 z0 + 4 * z as i32,
             ];
             let start = 48 + at * CELL;
-            let faces = job.exterior_cell(base, stack, &mut bytes[start..start + CELL], &mut air);
+            let faces = job.exterior_cell(
+                base,
+                stack.as_deref_mut(),
+                &mut bytes[start..start + CELL],
+                &mut air,
+            );
             skipped -= 1;
             let mut visit = |i: usize| {
                 if !seen[i] {
@@ -117,23 +129,30 @@ impl Job<'_> {
     fn exterior_cell(
         &mut self,
         base: [i32; 3],
-        stack: &mut [[f64; CELL]],
+        stack: Option<&mut [[f64; CELL]]>,
         out: &mut [u8],
         air: &mut u32,
     ) -> u8 {
         let t = self.terrain;
-        if self.certified_air(base, stack) {
-            *air += 1;
-            out.fill(Substance::Air as u8);
-            return ALL;
-        }
-        let dense = t
-            .graph
-            .dense_cell(t.final_density, base, &mut self.scratch, stack)
-            .is_some();
-        if dense
-            && base[1] >= t.sea_level
-            && stack[0].iter().all(|&v| v <= 0.)
+        let densities = if let Some(stack) = stack {
+            if self.certified_air(base, stack) {
+                *air += 1;
+                out.fill(Substance::Air as u8);
+                return ALL;
+            }
+            t.graph
+                .dense_cell(t.final_density, base, &mut self.scratch, stack)
+                .map(|_| &stack[0])
+        } else {
+            if base[1] >= t.sea_level && self.prove_air_cell(base) {
+                *air += 1;
+                out.fill(Substance::Air as u8);
+                return ALL;
+            }
+            None
+        };
+        if base[1] >= t.sea_level
+            && densities.is_some_and(|values| values.iter().all(|&v| v <= 0.))
             && self.dry_cell(base, false)
         {
             out.fill(Substance::Air as u8);
@@ -150,9 +169,9 @@ impl Job<'_> {
                     base[1] + y as i32,
                     base[2] + (lane % 4) as i32,
                 ];
-                let block = if dense {
+                let block = if let Some(values) = densities {
                     self.scratch.advance_block();
-                    let state = self.substance(p, stack[0][at]);
+                    let state = self.substance(p, values[at]);
                     self.with_ore(p, state)
                 } else {
                     self.block(p)
@@ -227,11 +246,22 @@ mod tests {
 
     #[test]
     fn every_retained_lane_matches_full_chunk() {
-        let doc =
-            serde_json::from_str(include_str!("../../tests/fixtures/worldgen/overworld.json"))
-                .unwrap();
+        compare_region(include_str!("../../tests/fixtures/worldgen/overworld.json"));
+    }
+
+    #[test]
+    fn modern_retained_lanes_match_full_chunk() {
+        compare_region(include_str!(
+            "../../tests/fixtures/worldgen263/overworld.json"
+        ));
+    }
+
+    fn compare_region(source: &str) {
+        let doc = serde_json::from_str(source).unwrap();
         let t = Terrain::from_document(303030, &doc).unwrap();
         let b = t.exterior_region(-16, 0, 2, || Ok(true)).unwrap().unwrap();
+        assert!(u32::from_le_bytes(b[40..44].try_into().unwrap()) > 0);
+        assert_ne!(b[48], UNKNOWN);
         for x0 in [-16, 0] {
             for z0 in [0, 16] {
                 t.job(x0, z0, false)

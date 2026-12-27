@@ -15,7 +15,7 @@ import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.state.BlockState;
 
 /** Source-built Rust terrain, surface and tint backend. Work runs on prediction builders. */
-final class RustTerrainSampler extends ClientTerrainSampler implements AutoCloseable, PredictionDisplayGridSampler {
+final class RustTerrainSampler extends ClientTerrainSampler implements PredictionExteriorGrid, AutoCloseable, PredictionDisplayGridSampler {
     @Override boolean supportsFarDecorations() { return !context.interiorTerrain(); }
     static final String ALGORITHM = "vanilla-rust-abi6-mc" + net.minecraft.SharedConstants.getCurrentVersion().name() + "-chunk-surface-r5";
     private volatile long world;
@@ -474,6 +474,7 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
         var stats = timers.snapshot();
         stats.put("previewRowHits", previewRows.hits());
         stats.put("javaSurfaceNanos", javaSurfaceNanos.sum());
+        if (surfaceStage != null) exterior.describe(stats);
         if (surfaceStage != null) stats.put("surfaceChunks", surfaceStage.performanceSnapshot());
         return stats;
     }
@@ -1097,6 +1098,10 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
     @Override public int waterTint(int x, int y, int z) { return 0xb2000000 | colors(x,y,z)[2]; }
     @Override public boolean exactWorldgen() { return true; }
     @Override boolean stagedSurface() { return surfaceStage!=null; }
+    @Override boolean preferChunkSurfaceGrid(int stepBlocks) {
+        // The dense pass reuses cached columns first and slices unfinished upgrades.
+        return surfaceStage != null && stepBlocks == 1;
+    }
     @Override boolean basicInteriorTerrain() { return context.interiorTerrain(); }
     @Override ClientColumnSample sampleBasicInterior(int x,int z) {
         return PredictionSurfaceRefinement.basic(context.resolveInterior(rawInteriorColumn(x, z), x, z, this::terrainHeight));
@@ -1128,6 +1133,18 @@ final class RustTerrainSampler extends ClientTerrainSampler implements AutoClose
                           java.util.function.BooleanSupplier current) {
         if (surfaceStage != null) surfaceStage.reuseGrid(baseX, baseZ, step, grid, samples, current);
     }
+    private final PredictionExteriorBatch exterior = new PredictionExteriorBatch();
+
+    @Override public boolean fillExterior(int x, int z, int chunks, ClientColumnSample[] samples,
+            int offset, int stride, java.util.function.BooleanSupplier current) {
+        return exterior.fill(this, surfaceStage, () -> true, x, z, chunks, samples, offset, stride, current);
+    }
+
+    ExteriorRegion exteriorRegion(int x, int z, int chunks, java.util.function.BooleanSupplier current) {
+        var data = RustWorldgenBackend.exteriorRegion(handle(), x, z, chunks, current);
+        return data == null ? null : new ExteriorRegion(data, chunks, nativeHeight, nativeMinY, states);
+    }
+
     private volatile boolean legacyRawChunk;
     private final ThreadLocal<ByteBuffer> rawChunkBuffer=new ThreadLocal<>();
     void fillNativeChunk(net.minecraft.world.level.ChunkPos pos,net.minecraft.world.level.chunk.ProtoChunk chunk) {
