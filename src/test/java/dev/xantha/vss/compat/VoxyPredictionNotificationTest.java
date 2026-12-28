@@ -1303,6 +1303,74 @@ class VoxyPredictionNotificationTest {
         assertEquals(1,nativeData.references);assertTrue((boolean)get("supported"));
     }
 
+    @Test void wholeSectionReaderKeepsSnapshotsInsteadOfUnreachableFaces() throws Exception {
+        VoxyFaceData.nativeLayoutVerified = false;
+        var budget = new AtomicLong();
+        var owner = new VoxyPredictionBridge.Source() {
+            public long[] section(long position, VoxyPredictionBridge.Mapper mapper) { return null; }
+            public VoxyPredictionBridge.Retention retainSection(long bytes) {
+                budget.addAndGet(bytes);
+                return () -> budget.addAndGet(-bytes);
+            }
+        };
+        set("source", owner);
+        var put = context.getClass().getDeclaredMethod("cache", VoxyPredictionBridge.Source.class, long.class, long.class, Object.class);
+        put.setAccessible(true);
+        var first = new Section(pos);
+        for (int i = 0; i <= 512; i++) {
+            if (i == 512) assertEquals(1, first.references);
+            versions().put(pos + i, new AtomicLong(7));
+            var s = i == 0 ? first : new Section(pos + i);
+            put.invoke(context, owner, pos + i, 7L, s);
+            s.release();
+        }
+        assertEquals(0, first.references);
+        assertNull(get("cold"));
+        assertEquals(512, ((Map<?,?>)get("cachedSections")).size());
+        assertEquals(512 * 262160L, budget.get());
+        var clear = context.getClass().getDeclaredMethod("clearCached");
+        clear.setAccessible(true);
+        clear.invoke(context);
+        assertEquals(0, budget.get());
+    }
+
+    @Test void losingFastFacesReturnsPlaneBudgetAndKeepsWholeSections() throws Exception {
+        var disable = context.getClass().getDeclaredMethod("disableFastFaces");
+        disable.setAccessible(true);
+        var faceReservations = new AtomicInteger();
+        var budget = new AtomicLong();
+        var owner = new VoxyPredictionBridge.Source() {
+            public long[] section(long position, VoxyPredictionBridge.Mapper mapper) { return null; }
+            public VoxyPredictionBridge.Retention retainSection(long bytes) {
+                budget.addAndGet(bytes);
+                // Simulate a failed face binding between the eviction and publishing its planes.
+                // Both the first cached lease and the in-flight reservation must be released.
+                if (bytes == 49168L && faceReservations.incrementAndGet() == 2) {
+                    try { disable.invoke(context); }
+                    catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+                }
+                return () -> budget.addAndGet(-bytes);
+            }
+        };
+        set("source", owner);
+        var put = context.getClass().getDeclaredMethod("cache", VoxyPredictionBridge.Source.class, long.class, long.class, Object.class);
+        put.setAccessible(true);
+        for (int i = 0; i < 67; i++) {
+            if (i == 65) assertEquals(64 * 262160L + 49168L, budget.get());
+            if (i == 66) {
+                assertEquals(2, faceReservations.get());
+                assertNull(get("cold"));
+                assertEquals(64 * 262160L, budget.get());
+            }
+            versions().put(pos+i, new AtomicLong(7));
+            var section = new Section(pos+i);
+            put.invoke(context, owner, pos+i, 7L, section);
+            section.release();
+        }
+        assertEquals(65 * 262160L, budget.get());
+        assertNull(get("cold"));
+    }
+
     @Test void coldPlanesRetireWithTheirGenerationAndNeverSatisfyWholeReads() throws Exception {
         var budget = new java.util.concurrent.atomic.AtomicLong();
         var owner = new VoxyPredictionBridge.Source() {
