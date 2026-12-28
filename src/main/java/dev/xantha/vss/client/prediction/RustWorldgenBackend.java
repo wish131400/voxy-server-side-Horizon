@@ -119,6 +119,8 @@ public final class RustWorldgenBackend {
     /** Sparse XZ int32 input, at most 64 records, same ten-int32 output as surfaceColumns. */
     public static native int surfacePoints(long world, ByteBuffer xz, ByteBuffer output, int count);
     public static native int previewPoints(long world, ByteBuffer xz, ByteBuffer output, int count);
+    /** Optional ABI 6 extension. CPU preview with a router-guided surface search. */
+    static native int guidedPreviewPoints(long world, ByteBuffer xz, ByteBuffer output, int count);
     /** Optional ABI 6 extension: seeded float density program for Vulkan Compute. */
     public static native String vulkanProgram(long world);
     /** Preview-only GPU heights, one int32 per XZ. Exact APIs are unchanged. */

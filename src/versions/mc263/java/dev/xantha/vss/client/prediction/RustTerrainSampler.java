@@ -16,7 +16,7 @@ import net.minecraft.world.level.block.state.BlockState;
 
 /** Source-built Rust terrain, surface and tint backend. Work runs on prediction builders. */
 final class RustTerrainSampler extends ClientTerrainSampler implements PredictionExteriorGrid, AutoCloseable, PredictionDisplayGridSampler {
-    @Override boolean supportsFarDecorations() { return !context.interiorTerrain(); }
+    @Override boolean supportsFarDecorations() { return !context.interiorTerrain() || context.supportsFarDecorations(); }
     static final String ALGORITHM = "vanilla-rust-abi6-mc" + net.minecraft.SharedConstants.getCurrentVersion().name() + "-chunk-surface-r5";
     private volatile long world;
     private volatile boolean cancelled;
@@ -398,11 +398,12 @@ final class RustTerrainSampler extends ClientTerrainSampler implements Predictio
         input.putInt(0, x).putInt(4, z);
         handle();
         long epoch = tints.generation();
-        if (previewRows.readOne(input, output, epoch)) return output.getInt(0);
-        if (timers.previewPoints(handle(), input, output, 1) != 1)
+        boolean guided = !VSSClientConfig.CONFIG.predictionVulkanAcceleration;
+        if (previewRows.readOne(input, output, epoch, guided)) return output.getInt(0);
+        if (timers.previewPoints(handle(), input, output, 1, guided) != 1)
             throw new IllegalStateException("Incomplete preview terrain height");
         handle();
-        previewRows.scatter(input, output, 1, 0, epoch);
+        previewRows.scatter(input, output, 1, 0, epoch, guided);
         return output.getInt(0);
     }
 
@@ -863,7 +864,10 @@ final class RustTerrainSampler extends ClientTerrainSampler implements Predictio
             input.putInt(xx).putInt(zz);
         }
         long tintGeneration = tints.generation();
-        long reused = preview && !display ? previewRows.gather(input, output, count, tintGeneration) : 0;
+        // Vulkan validates against the original coarse search. Keep its rows
+        // separate even when the acceleration option changes between requests.
+        boolean guided = !VSSClientConfig.CONFIG.predictionVulkanAcceleration;
+        long reused = preview && !display ? previewRows.gather(input, output, count, tintGeneration, guided) : 0;
         int requested = count - Long.bitCount(reused);
         boolean gridResult = false;
         int written;
@@ -892,13 +896,13 @@ final class RustTerrainSampler extends ClientTerrainSampler implements Predictio
             } else written = timers.displayPoints(handle(),input,output,count);
         }
         else if (preview) {
-            written = requested == 0 ? 0 : vulkan.preview(input, output, requested);
-            if (written < 0) written = timers.previewPoints(handle(),input,output,requested);
+            written = requested == 0 ? 0 : guided ? -1 : vulkan.preview(input, output, requested);
+            if (written < 0) written = timers.previewPoints(handle(),input,output,requested,guided);
         } else written = timers.surfacePoints(handle(),input,output,count);
         if(written!=requested) throw new IllegalStateException("Incomplete native grid");
         if (preview && !display) {
             handle();
-            previewRows.scatter(input, output, count, reused, tintGeneration);
+            previewRows.scatter(input, output, count, reused, tintGeneration, guided);
             gridCacheHits.add(count - requested);
         }
         int[] queries=surfaceBiomePositions.get(), indices=surfaceBiomes.get();

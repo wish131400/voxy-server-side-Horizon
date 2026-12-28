@@ -140,3 +140,42 @@ fn classic_air_scan_matches_ordered_initial_and_high_terrain() {
         }
     }
 }
+
+#[test]
+fn guided_preview_handles_both_router_formats_and_rejects_non_exterior_graphs() {
+    for data in [include_str!("../../tests/fixtures/worldgen/overworld.json"),
+                 include_str!("../../tests/fixtures/worldgen263/overworld.json")] {
+        let doc: Value = serde_json::from_str(data).unwrap();
+        let t = Terrain::from_document(42, &doc).unwrap();
+        let root = t.preview_estimator().expect("vanilla overworld should use guided preview");
+        for (x,z) in [(-16,16), (0,0), (9216,-1248), (-29499984,29499984)] {
+            let mut s = t.graph.scratch(x, z, t.cell_width, t.cell_height).unwrap();
+            let y = t.guided_preview_height(root, x, z, &mut s);
+            assert!(y > t.min_y && y < t.min_y + t.height);
+            let mut check = t.graph.scratch(x, z, t.cell_width, t.cell_height).unwrap();
+            assert!(t.graph.compute(t.final_density, [x,y-1,z], Mode::Raw, &mut check) > 0.);
+            assert!(t.graph.compute(t.final_density, [x,y,z], Mode::Raw, &mut check) <= 0.);
+        }
+    }
+    for data in [include_str!("../../tests/fixtures/worldgen/nether.json"),
+                 include_str!("../../tests/fixtures/worldgen/end.json")] {
+        let doc: Value = serde_json::from_str(data).unwrap();
+        assert!(Terrain::from_document(42, &doc).unwrap().preview_estimator().is_none());
+    }
+}
+
+#[test]
+fn preview_accepts_positive_scale_inside_interpolation_without_changing_sky_proofs() {
+    let mut doc: Value = serde_json::from_str(include_str!("../../tests/fixtures/worldgen/overworld.json")).unwrap();
+    let root = &mut doc["settings"]["noise_router"]["final_density"]["argument1"]["argument"];
+    let input = root["argument2"]["argument"].take();
+    assert!(input.is_object());
+    *root = serde_json::json!({"type":"minecraft:interpolated", "argument":{
+        "type":"minecraft:mul", "argument1":0.64, "argument2":input
+    }});
+    let t = Terrain::from_document(42, &doc).unwrap();
+    assert!(t.sky.is_none());
+    assert!(t.preview_estimator().is_some());
+    doc["settings"]["noise_router"]["final_density"]["argument1"]["argument"]["argument"]["argument1"] = serde_json::json!(-0.64);
+    assert!(Terrain::from_document(42, &doc).unwrap().preview_estimator().is_none());
+}

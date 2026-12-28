@@ -187,6 +187,10 @@ final class PredictionGridSampler {
             }
             if (!preview) return samples;
             long revision = owner.meshRevision.get();
+            var terrain = owner.sampler();
+            var batch = allowSparse && allowHints && !display && !strictDisplaySampling()
+                    && stepBlocks >= 32 && gridSize == 10 && ((baseBlockX | baseBlockZ | stepBlocks) & 15) == 0
+                    ? terrain.previewBatch() : null;
             // Keep each 16x16 surface context hot across adjacent preview rows.
             // Never reorder unknown samplers, sparse one-point chunks or small grids.
             boolean group = staged && owner.sampler() instanceof PredictionSurfaceTerrainSampler
@@ -201,9 +205,10 @@ final class PredictionGridSampler {
                             throw new java.util.concurrent.CancellationException();
                         }
                         if (samples[z * gridSize + x] == null) {
-                            samples[z * gridSize + x] = owner.sampler().samplePreview(
-                                    baseBlockX + (x - VssLodLayout.SAMPLE_MARGIN) * stepBlocks,
-                                    baseBlockZ + (z - VssLodLayout.SAMPLE_MARGIN) * stepBlocks, stepBlocks);
+                            int bx = baseBlockX + (x - VssLodLayout.SAMPLE_MARGIN) * stepBlocks;
+                            int bz = baseBlockZ + (z - VssLodLayout.SAMPLE_MARGIN) * stepBlocks;
+                            samples[z * gridSize + x] = batch == null ? terrain.samplePreview(bx, bz, stepBlocks)
+                                    : terrain.batchedPreview(bx, bz, batch);
                         }
                     }
                 }

@@ -36,6 +36,10 @@ class DensityMemoBenchTest {
         access = new RegistryAccess.ImmutableRegistryAccess(List.of(biomes.freeze()));
     }
 
+    static ClientTerrainSampler previewSampler(JsonObject doc, long seed) {
+        return sampler(doc, seed);
+    }
+
     static ClientTerrainSampler sampler(JsonObject doc, long seed) {
         var ops = net.minecraft.resources.RegistryOps.create(
                 com.mojang.serialization.JsonOps.INSTANCE, lookup);

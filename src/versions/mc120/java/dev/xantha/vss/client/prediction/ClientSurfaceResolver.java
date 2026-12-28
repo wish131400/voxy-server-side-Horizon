@@ -70,8 +70,40 @@ final class ClientSurfaceResolver {
         };
     }
 
+    // The vanilla preview's synthetic chunk reads heights through the current
+    // column and biome lookup. A single request can rebind this context across
+    // aligned cells. Custom rules may capture the chunk position during apply().
+    private volatile Boolean reusablePreview;
+
+    boolean reusablePreview() {
+        Boolean known = reusablePreview;
+        if (known != null) return known;
+        return checkPreviewRules();
+    }
+
+    private synchronized boolean checkPreviewRules() {
+        if (reusablePreview != null) return reusablePreview;
+        try {
+            var codec = SurfaceRules.RuleSource.CODEC;
+            var ops = com.mojang.serialization.JsonOps.INSTANCE;
+            var expected = codec.encodeStart(ops, net.minecraft.data.worldgen.SurfaceRuleData.overworld()).result();
+            var actual = codec.encodeStart(ops, generator.generatorSettings().value().surfaceRule()).result();
+            reusablePreview = expected.isPresent() && expected.equals(actual);
+        } catch (RuntimeException | LinkageError unsupported) {
+            reusablePreview = false;
+        }
+        return reusablePreview;
+    }
+
     private Worker worker(int x, int z, ClientTerrainSampler.TerrainFunction terrain, boolean preview)
             throws ReflectiveOperationException {
+        if (preview && terrain instanceof PredictionPreviewBatch batch && ((x | z) & 15) == 0) {
+            if (batch.worker == null)
+                batch.worker = new Worker(true, false, new ChunkPos(x >> 4, z >> 4), x, z, terrain);
+            batch.worker.x = x;
+            batch.worker.z = z;
+            return batch.worker;
+        }
         return worker(x, z, terrain, preview, false);
     }
 
@@ -274,7 +306,7 @@ final class ClientSurfaceResolver {
         }
     }
 
-    private final class Worker {
+    final class Worker {
         private final Object context;
         private final Object rule;
         private ClientTerrainSampler.TerrainFunction terrain;

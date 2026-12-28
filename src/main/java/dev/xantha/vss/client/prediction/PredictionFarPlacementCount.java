@@ -121,5 +121,32 @@ final class PredictionFarPlacementCount {
         catch (Throwable failure) { throw new IllegalStateException("Template density sampling failed", failure); }
     }
 
+    /** Sparse fruit trees use a weighted count. Sampling 256 rolls biases rare entries. */
+    static OptionalDouble weightedDensity(PlacementModifier modifier) {
+        if (modifier.getClass() != CountPlacement.class) return OptionalDouble.empty();
+        try {
+            var encoded = PlacementModifier.CODEC.encodeStart(com.mojang.serialization.JsonOps.INSTANCE, modifier)
+                    .result().orElse(null);
+            if (encoded == null) return OptionalDouble.empty();
+            var count = encoded.getAsJsonObject().get("count");
+            if (count == null || !count.isJsonObject()) return OptionalDouble.empty();
+            var provider = count.getAsJsonObject();
+            if (!"minecraft:weighted_list".equals(provider.get("type").getAsString())) return OptionalDouble.empty();
+            double sum = 0, weights = 0;
+            for (var item : provider.getAsJsonArray("distribution")) {
+                var entry = item.getAsJsonObject();
+                var value = entry.get("data");
+                if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) return OptionalDouble.empty();
+                int weight = entry.get("weight").getAsInt();
+                if (weight < 0 || value.getAsInt() < 0) return OptionalDouble.empty();
+                sum += (double) weight * value.getAsInt();
+                weights += weight;
+            }
+            return weights > 0 ? OptionalDouble.of(sum / weights) : OptionalDouble.empty();
+        } catch (RuntimeException unsupported) {
+            return OptionalDouble.empty();
+        }
+    }
+
     private PredictionFarPlacementCount() { }
 }

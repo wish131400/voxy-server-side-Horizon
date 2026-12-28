@@ -19,6 +19,12 @@ final class PredictionPreviewRows {
         Arrays.fill(keys, Long.MIN_VALUE); // z == Integer.MIN_VALUE is outside the native world
     }
     synchronized long hits() { return hits; }
+    // X is in the low word. Within the Minecraft border bits 30 and 31
+    // agree, leaving one bit to distinguish Vulkan's coarse reference rows.
+    private static long cacheKey(long xz, boolean guided) {
+        return guided ? xz : xz ^ (1L << 30);
+    }
+
     private static int group(long key) {
         long h = (key ^ (key >>> 33)) * 0xff51afd7ed558ccdL;
         h = (h ^ (h >>> 33)) * 0xc4ceb9fe1a85ec53L;
@@ -37,8 +43,12 @@ final class PredictionPreviewRows {
         return base + way;
     }
 
-    synchronized boolean readOne(ByteBuffer input, ByteBuffer output, long epoch) {
-        long key = input.getLong(0);
+    boolean readOne(ByteBuffer input, ByteBuffer output, long epoch) {
+        return readOne(input, output, epoch, true);
+    }
+
+    synchronized boolean readOne(ByteBuffer input, ByteBuffer output, long epoch, boolean guided) {
+        long key = cacheKey(input.getLong(0), guided);
         if (epoch != generation || key == Long.MIN_VALUE) return false;
         int at = slot(key, false);
         if (at < 0) return false;
@@ -49,18 +59,23 @@ final class PredictionPreviewRows {
 
     // Compact the JNI input in place. Staging past row 63 keeps a stable snapshot
     // even if another worker replaces the same cache slot while JNI is running.
-    synchronized long gather(ByteBuffer input, ByteBuffer output, int count, long epoch) {
+    long gather(ByteBuffer input, ByteBuffer output, int count, long epoch) {
+        return gather(input, output, count, epoch, true);
+    }
+
+    synchronized long gather(ByteBuffer input, ByteBuffer output, int count, long epoch, boolean guided) {
         if (epoch != generation) return 0;
         long mask = 0;
         int missing = 0;
         for (int i = 0; i < count; i++) {
-            long key = input.getLong(i * 8);
+            long xz = input.getLong(i * 8);
+            long key = cacheKey(xz, guided);
             int at = slot(key, false);
             if (key != Long.MIN_VALUE && at >= 0) {
                 output.put(STAGING + i * BYTES, records, at * BYTES, BYTES);
                 mask |= 1L << i;
             } else {
-                if (missing != i) input.putLong(missing * 8, key);
+                if (missing != i) input.putLong(missing * 8, xz);
                 missing++;
             }
         }
@@ -70,7 +85,11 @@ final class PredictionPreviewRows {
 
     // Restore original order before the Java biome and surface passes. Never
     // publish an incomplete JNI response or repopulate after a colormap reload.
-    synchronized void scatter(ByteBuffer input, ByteBuffer output, int count, long mask, long epoch) {
+    void scatter(ByteBuffer input, ByteBuffer output, int count, long mask, long epoch) {
+        scatter(input, output, count, mask, epoch, true);
+    }
+
+    synchronized void scatter(ByteBuffer input, ByteBuffer output, int count, long mask, long epoch, boolean guided) {
         int missing = count - Long.bitCount(mask);
         for (int i = count - 1; i >= 0; i--) {
             if ((mask & (1L << i)) != 0) {
@@ -78,7 +97,7 @@ final class PredictionPreviewRows {
             } else {
                 int row = --missing;
                 if (epoch == generation) {
-                    long key = input.getLong(row * 8);
+                    long key = cacheKey(input.getLong(row * 8), guided);
                     int at = slot(key, true);
                     output.get(row * BYTES, records, at * BYTES, BYTES);
                     keys[at] = key;

@@ -45,9 +45,24 @@ final class PredictionSamplingTimers {
         finally { nativeGrid.add(System.nanoTime() - start); }
     }
 
+    private volatile boolean legacyPreview;
+
     int previewPoints(long world, ByteBuffer xz, ByteBuffer output, int count) {
+        return previewPoints(world, xz, output, count, true);
+    }
+
+    int previewPoints(long world, ByteBuffer xz, ByteBuffer output, int count, boolean guided) {
         long start = System.nanoTime();
-        try { return RustWorldgenBackend.previewPoints(world, xz, output, count); }
+        try {
+            if (guided && !legacyPreview) {
+                try {
+                    return RustWorldgenBackend.guidedPreviewPoints(world, xz, output, count);
+                } catch (UnsatisfiedLinkError olderLibrary) {
+                    legacyPreview = true;
+                }
+            }
+            return RustWorldgenBackend.previewPoints(world, xz, output, count);
+        }
         finally {
             long elapsed = System.nanoTime() - start;
             nativeGrid.add(elapsed);

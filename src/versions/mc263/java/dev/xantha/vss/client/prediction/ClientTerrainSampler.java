@@ -405,7 +405,8 @@ public class ClientTerrainSampler implements AutoCloseable {
     boolean supportsFarDecorations() {
         // A height callback alone has no biome feature graph or trustworthy planting surface.
         return generator != null && customSurface == null && surfaceMaterials != null && !biomeIndices.isEmpty()
-                && !interiorTerrain() && (decorationDimensionType == null || !decorationDimensionType.hasCeiling())
+                && (profile.dimension().equals(net.minecraft.world.level.Level.NETHER.identifier())
+                    || !interiorTerrain() && (decorationDimensionType == null || !decorationDimensionType.hasCeiling()))
                 && decorationAccess != null
                 && decorationAccess.lookup(net.minecraft.core.registries.Registries.PLACED_FEATURE).isPresent();
     }
@@ -710,8 +711,18 @@ public class ClientTerrainSampler implements AutoCloseable {
         return samplePreview(x,z);
     }
 
+    final PredictionPreviewBatch previewBatch() {
+        return getClass() == ClientTerrainSampler.class && customSurface == null && generator != null
+                && biomeSource != null && climate != null && surfaceMaterials != null
+                && surfaceMaterials.reusablePreview() ? new PredictionPreviewBatch(this) : null;
+    }
+
     public ClientColumnSample samplePreview(int x, int z) {
         if (generator == null || biomeSource == null || climate == null) return sampleSurface(x, z);
+        return batchedPreview(x, z, null);
+    }
+
+    final ClientColumnSample batchedPreview(int x, int z, PredictionPreviewBatch batch) {
         int floor = previewSurfaceY(x, z);
         boolean empty = floor == floorY;
         var fluidState = generator.generatorSettings().value().defaultFluid();
@@ -729,7 +740,7 @@ public class ClientTerrainSampler implements AutoCloseable {
                 fluidY, fluid, PredictionMaterialPalette.representativeBlock(path, snow, lavaOcean, false), flags);
         // Bypass overrides that request exact columns/erosion/river correction.
         return empty || surfaceMaterials == null ? sample
-                : surfaceMaterials.resolvePreview(sample, x, z, this::previewSurfaceY);
+                : surfaceMaterials.resolvePreview(sample, x, z, batch != null ? batch : this::previewSurfaceY);
     }
 
     int previewSurfaceY(int x, int z) {

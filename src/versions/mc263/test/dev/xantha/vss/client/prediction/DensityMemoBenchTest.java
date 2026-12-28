@@ -29,6 +29,10 @@ class DensityMemoBenchTest {
         access = new RegistryAccess.ImmutableRegistryAccess(List.of(biomes.freeze()));
     }
 
+    static ClientTerrainSampler previewSampler(JsonObject doc, long seed) {
+        return sampler(doc, seed);
+    }
+
     static ClientTerrainSampler sampler(JsonObject doc, long seed) {
         doc = PredictionTestWorldgen.current(doc);
         var ops = lookup.createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);

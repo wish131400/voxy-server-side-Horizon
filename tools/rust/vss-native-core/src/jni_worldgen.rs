@@ -833,6 +833,10 @@ pub extern "system" fn Java_dev_xantha_vss_client_prediction_RustWorldgenBackend
     surface_points_jni(e, id, input, out, count, 0)
 }
 #[no_mangle]
+pub extern "system" fn Java_dev_xantha_vss_client_prediction_RustWorldgenBackend_guidedPreviewPoints(
+    e: JNIEnv, _c: JClass, id: jlong, input: JByteBuffer, out: JByteBuffer, count: jint,
+) -> jint { surface_points_jni(e, id, input, out, count, 4) }
+#[no_mangle]
 pub extern "system" fn Java_dev_xantha_vss_client_prediction_RustWorldgenBackend_previewPoints(
     e: JNIEnv,
     _c: JClass,
@@ -937,7 +941,8 @@ fn surface_points_jni(mut e: JNIEnv, id: jlong, input: JByteBuffer, out: JByteBu
         let w = world(id)?;
         let mut result = Vec::with_capacity(count as usize * 40);
         let columns = match mode {1=>w.preview_points(&points)?,2=>w.display_points(&points)?,
-            3=>w.decoration_points(&points,true)?,_=>w.surface_points(&points)?};
+            3=>w.decoration_points(&points,true)?,4=>w.guided_preview_points(&points)?,
+            _=>w.surface_points(&points)?};
         for column in columns {
             for n in column.values {
                 result.extend(n.to_le_bytes());

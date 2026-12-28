@@ -40,9 +40,31 @@ class DensityMemoBenchTest {
         access = new RegistryAccess.ImmutableRegistryAccess(List.of(biomes.freeze()));
     }
 
+    static ClientTerrainSampler previewSampler(JsonObject doc, long seed) {
+        // Keep the legacy terrain graph for native comparison, but use this
+        // target's vanilla rules (including sulfur caves on 26.2).
+        var original = lookup.lookupOrThrow(net.minecraft.core.registries.Registries.NOISE_SETTINGS)
+                .getOrThrow(net.minecraft.world.level.levelgen.NoiseGeneratorSettings.OVERWORLD).value();
+        var encoded = net.minecraft.world.level.levelgen.SurfaceRules.RuleSource.CODEC.encodeStart(
+                lookup.createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE),
+                original.surfaceRule()).getOrThrow();
+        var copy = doc.deepCopy();
+        copy.getAsJsonObject("settings").add("surface_rule", encoded);
+        var owner = net.minecraft.core.HolderLookup.Provider.create(java.util.stream.Stream.of(
+                access.lookupOrThrow(net.minecraft.core.registries.Registries.BIOME),
+                lookup.lookupOrThrow(net.minecraft.core.registries.Registries.NOISE),
+                lookup.lookupOrThrow(net.minecraft.core.registries.Registries.DENSITY_FUNCTION),
+                lookup.lookupOrThrow(net.minecraft.core.registries.Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)));
+        return sampler(copy, seed, owner);
+    }
+
     static ClientTerrainSampler sampler(JsonObject doc, long seed) {
+        return sampler(doc, seed, lookup);
+    }
+
+    private static ClientTerrainSampler sampler(JsonObject doc, long seed, net.minecraft.core.HolderLookup.Provider owner) {
         doc = PredictionTestWorldgen.current(doc);
-        var ops = lookup.createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
+        var ops = owner.createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
         var settings = net.minecraft.world.level.levelgen.NoiseGeneratorSettings.DIRECT_CODEC
                 .parse(ops, doc.get("settings")).getOrThrow();
         var biome = net.minecraft.world.level.biome.BiomeSource.CODEC

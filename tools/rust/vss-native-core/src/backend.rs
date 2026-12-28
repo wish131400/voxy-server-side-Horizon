@@ -1058,6 +1058,15 @@ impl World {
     /// GPU supplies only the same preview density-search result. Rust still
     /// owns biome routing, fluids, surface materials, colors and provenance.
     pub fn preview_points_with_heights(&self, points: &[(i32, i32)], heights: Option<&[i32]>) -> Result<Vec<SurfaceColumn>> {
+        self.preview_batch(points, heights, false)
+    }
+
+    pub(crate) fn guided_preview_points(&self, points: &[(i32, i32)]) -> Result<Vec<SurfaceColumn>> {
+        self.preview_batch(points, None, true)
+    }
+
+    fn preview_batch(&self, points: &[(i32, i32)], heights: Option<&[i32]>, guided: bool)
+        -> Result<Vec<SurfaceColumn>> {
         self.check_active()?;
         if points.len() > 64 || points.iter().any(|&(x, z)| x.abs_diff(0) > 29999990 || z.abs_diff(0) > 29999990) {
             return Err("preview batch outside range".into());
@@ -1069,6 +1078,7 @@ impl World {
                 return Err("invalid GPU preview heights".into());
             }
         }
+        let estimator = if guided { t.preview_estimator() } else { None };
         // Adjacent wet samples share aquifer locations and status calculations.
         let mut water_job: Option<Job<'_>> = None;
         let mut water_chunk = None;
@@ -1081,7 +1091,11 @@ impl World {
         for (index, &(x, z)) in points.iter().enumerate() {
             self.check_active()?;
             if index != 0 { scratch.reset_chunk(x & !15, z & !15); }
-            let floor = heights.map_or_else(|| t.preview_height(x, z, &mut scratch), |h| h[index]);
+            let floor = match (heights, estimator) {
+                (Some(h), _) => h[index],
+                (_, Some(root)) => t.guided_preview_height(root, x, z, &mut scratch),
+                _ => t.preview_height(x, z, &mut scratch),
+            };
             let (fluid_y, fluid) = t.preview_fluid(floor);
             if fluid == 1 {
                 let chunk = (x >> 4, z >> 4);

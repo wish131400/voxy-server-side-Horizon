@@ -249,7 +249,8 @@ final class PredictionTileBuild implements Runnable {
         // and the resident preview until the normal exact publisher accepts the result.
         // With no real-chunk ring, only the outer band can finish with templates.
         // Inner previews remain provisional and still promote to exact placement.
-        boolean templateBuild = surface && !cacheOnly && (owner.templatesOnly() || previewSurface && owner.farRegion(key));
+        boolean templateBuild = surface && !cacheOnly && (owner.templatesOnly()
+                || (previewSurface || key.dimension().equals(net.minecraft.world.level.Level.NETHER)) && owner.farRegion(key));
         boolean promote = !templateBuild && !previewSurface && !cacheOnly && buildSlots != null && buildSlots.farCompletion
                 && owner.farCompletion(key) && owner.flight.approaching(owner.cameraBlockX,owner.cameraBlockZ,
                 previousTerrain.baseBlockX(),previousTerrain.baseBlockZ(),previousTerrain.spanBlocks(),

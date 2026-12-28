@@ -26,6 +26,11 @@ import net.minecraft.world.level.levelgen.densityfunction.*;
 import net.minecraft.world.level.levelgen.material.MaterialRuleContext;
 import net.minecraft.world.level.levelgen.material.MaterialSystem;
 import net.minecraft.world.level.levelgen.material.rule.RuleEvaluator;
+import net.minecraft.world.level.levelgen.material.rule.MaterialRule;
+import net.minecraft.world.level.levelgen.material.rule.SequenceRule;
+import net.minecraft.world.level.levelgen.material.rule.ConditionRule;
+import net.minecraft.world.level.levelgen.material.condition.MaterialCondition;
+import net.minecraft.world.level.levelgen.material.condition.NotCondition;
 
 /** Evaluates the synced Minecraft surface rules against predicted column geometry. */
 final class ClientSurfaceResolver {
@@ -69,8 +74,57 @@ final class ClientSurfaceResolver {
         };
     }
 
+    // The registry key alone does not prove that a pack kept vanilla rule
+    // implementations. Custom compilers can retain the first density volume.
+    private volatile Boolean reusablePreview;
+
+    boolean reusablePreview() {
+        Boolean known = reusablePreview;
+        if (known != null) return known;
+        return checkPreviewRules();
+    }
+
+    private synchronized boolean checkPreviewRules() {
+        if (reusablePreview != null) return reusablePreview;
+        try {
+            var rule = generator.generatorSettings().value().materialRule();
+            reusablePreview = rule.is(net.minecraft.data.worldgen.material.OverworldMaterialRules.OVERWORLD)
+                    && rule.value() instanceof SequenceRule
+                    && reusableRule(rule.value(), 0, new java.util.IdentityHashMap<>());
+        } catch (RuntimeException | LinkageError unsupported) {
+            reusablePreview = false;
+        }
+        return reusablePreview;
+    }
+
+    private static boolean reusableRule(Object value, int depth, java.util.IdentityHashMap<Object, Boolean> seen) {
+        if (depth > 64 || seen.size() > 4096) return false;
+        var prior = seen.putIfAbsent(value, false);
+        if (prior != null) return prior;
+        boolean safe = switch (value) {
+            case MaterialRule.HolderHolder ref -> reusableRule(ref.holder().value(), depth+1, seen);
+            case MaterialCondition.HolderHolder ref -> reusableRule(ref.holder().value(), depth+1, seen);
+            case SequenceRule seq -> seq.sequence().stream().allMatch(r -> reusableRule(r, depth+1, seen));
+            case ConditionRule test -> reusableRule(test.ifTrue(), depth+1, seen)
+                    && reusableRule(test.thenRun(), depth+1, seen);
+            case NotCondition not -> reusableRule(not.target(), depth+1, seen);
+            case MaterialRule leaf -> leaf.getClass().getPackage() == MaterialRule.class.getPackage();
+            case MaterialCondition leaf -> leaf.getClass().getPackage() == MaterialCondition.class.getPackage();
+            default -> false;
+        };
+        seen.put(value, safe);
+        return safe;
+    }
+
     private Worker worker(int x, int z, ClientTerrainSampler.TerrainFunction terrain, boolean preview)
             throws ReflectiveOperationException {
+        if (preview && terrain instanceof PredictionPreviewBatch batch && ((x | z) & 15) == 0) {
+            if (batch.worker == null)
+                batch.worker = new Worker(true, false, x, z, terrain);
+            batch.worker.x = x;
+            batch.worker.z = z;
+            return batch.worker;
+        }
         return worker(x, z, terrain, preview, false);
     }
 
@@ -271,7 +325,7 @@ final class ClientSurfaceResolver {
         }
     }
 
-    private final class Worker {
+    final class Worker {
         private final Object context;
         private final Object rule;
         private ClientTerrainSampler.TerrainFunction terrain;

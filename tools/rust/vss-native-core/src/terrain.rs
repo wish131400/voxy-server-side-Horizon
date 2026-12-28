@@ -255,6 +255,82 @@ impl Terrain {
         }
     }
 
+    /// Only use the guided scan for recognized exterior graphs with independent
+    /// column queries. The aquifer surface and the router estimate can differ.
+    pub(crate) fn preview_estimator(&self) -> Option<Id> {
+        if self.ftf.is_some() || !self.graph.can_defer_display_slope()
+            || (self.sky.is_none() && !self.graph.classic_preview_shape(self.surface_cell_width, self.surface_cell_height))
+            || self.fluid != Substance::Water {
+            return None;
+        }
+        let root = if self.graph.is_modern() {
+            self.graph.root("chunk_surface_level").ok()?
+        } else {
+            self.initial
+        };
+        let (min, max) = self.graph.global_range(root);
+        (min < max).then_some(root)
+    }
+
+    /// Older routers expose density, newer ones a height. Match the Java
+    /// preview's 40-block window, eight-block steps and one-block refinement.
+    pub(crate) fn guided_preview_height(&self, root: Id, x: i32, z: i32, s: &mut Scratch) -> i32 {
+        let bottom = self.min_y;
+        let top = bottom + self.height - 1;
+        let mut lo = bottom;
+        if self.preliminary_height {
+            let estimate = self.graph.compute(root, [x, 0, z], Mode::Raw, s);
+            if !estimate.is_finite() { return self.preview_height(x, z, s); }
+            lo = (estimate.floor() as i32).clamp(bottom, top);
+        } else {
+            let mut hi = top + 1;
+            while hi - lo > 1 {
+                let mid = lo + (hi - lo) / 2;
+                if self.graph.compute(root, [x, mid, z], Mode::Raw, s) > 0.0 {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+        }
+        let correction = self.graph.preview_correction(self.final_density);
+        let mut solid = |y| {
+            if y <= lo + 8 && !self.graph.is_modern() {
+                self.graph.compute(self.final_density, [x, y, z], Mode::Raw, s) > 0.
+            } else {
+                self.graph.raw_positive(self.final_density, [x, y, z], s, correction)
+            }
+        };
+        'march: for (start, stop) in [((lo + 40).min(top), (lo - 40).max(bottom)), (top, bottom)] {
+            let mut y = start;
+            if solid(y) {
+                while y < top && solid((y + 8).min(top)) {
+                    y = (y + 8).min(top);
+                }
+                if y == top { return top + 1; }
+            } else {
+                loop {
+                    if y - 8 < stop { continue 'march; }
+                    y -= 8;
+                    if solid(y) { break; }
+                }
+            }
+            let mut air = (y + 8).min(top);
+            while air - y > 1 {
+                let mid = y + (air - y) / 2;
+                // Near the surface a rejection bound usually requires the same
+                // noise to be evaluated twice. Test the exact sign directly.
+                if self.graph.compute(self.final_density, [x, mid, z], Mode::Raw, s) > 0. {
+                    y = mid;
+                } else {
+                    air = mid;
+                }
+            }
+            return air;
+        }
+        bottom
+    }
+
     pub fn preview_fluid(&self, floor: i32) -> (i32, i32) {
         // Empty End columns must stay empty. This deliberately omits aquifers.
         if floor == self.min_y || floor >= self.sea_level {

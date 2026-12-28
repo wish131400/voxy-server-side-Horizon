@@ -132,7 +132,7 @@ impl Graph {
             h,
         })
     }
-    fn classic_sky(&self, root: Id, w: i32, h: i32) -> Option<Sky> {
+    fn classic_sky(&self, root: Id, w: i32, h: i32, preview: bool) -> Option<Sky> {
         let n = &self.nodes;
         let Node::Binary(Binary::Min, a, _) = n[root] else {
             return None;
@@ -140,8 +140,19 @@ impl Graph {
         let Node::Unary(Unary::Squeeze, mul) = n[a] else {
             return None;
         };
-        let Node::Binary(Binary::Mul, k, interp) = n[mul] else {
-            return None;
+        // Some routers place the positive scale inside the interpolation.
+        // Recognize that shape only for the raw preview estimator. Never
+        // reinterpret its interpolation corners for the exact sky proof.
+        let (k, input) = match n[mul] {
+            Node::Binary(Binary::Mul, k, interp) => {
+                let Node::Marker(Marker::Interpolated(_), input) = n[interp] else { return None; };
+                (k, input)
+            }
+            Node::Marker(Marker::Interpolated(_), scaled) if preview => {
+                let Node::Binary(Binary::Mul, k, input) = n[scaled] else { return None; };
+                (k, input)
+            }
+            _ => return None,
         };
         let Node::Constant(scale) = n[k] else {
             return None;
@@ -149,9 +160,6 @@ impl Graph {
         if !(0.5..=1.).contains(&scale) {
             return None;
         }
-        let Node::Marker(Marker::Interpolated(_), input) = n[interp] else {
-            return None;
-        };
         let finite = self.finite_sky(input);
         let slide = |id: Id, up: bool| {
             let Node::Binary(Binary::Add, offset, m) = n[id] else {
@@ -210,6 +218,10 @@ impl Graph {
             h,
         })
     }
+    pub(crate) fn classic_preview_shape(&self, w: i32, h: i32) -> bool {
+        !self.modern && w == 4 && matches!(h, 4 | 8) && !self.exposed_column_order
+            && self.root("final_density").ok().and_then(|id| self.classic_sky(id, w, h, true)).is_some()
+    }
     pub(crate) fn compile_sky(&self, w: i32, h: i32) -> Option<Sky> {
         if w != 4 || !matches!(h, 4 | 8) || self.exposed_column_order {
             return None;
@@ -222,7 +234,7 @@ impl Graph {
             if self.stateful_columns || h != 8 { return None; }
             self.modern_sky(root)
         } else {
-            self.classic_sky(root, w, h)
+            self.classic_sky(root, w, h, false)
         }
     }
 }

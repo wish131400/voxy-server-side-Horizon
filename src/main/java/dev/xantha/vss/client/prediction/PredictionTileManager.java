@@ -420,7 +420,8 @@ public final class PredictionTileManager implements AutoCloseable {
     }
 
     boolean templatesOnly() {
-        return nearPreload.radius() > 0 && templatesEnabled() && PredictionFarDecorations.supported(sampler);
+        // A Nether preview cannot replace full cavern placement in the exact band.
+        return !dimension.equals(Level.NETHER) && nearPreload.radius() > 0 && templatesEnabled() && PredictionFarDecorations.supported(sampler);
     }
 
     boolean restoreTemplates() {

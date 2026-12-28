@@ -415,7 +415,8 @@ public class ClientTerrainSampler implements AutoCloseable {
     boolean supportsFarDecorations() {
         // A height callback alone has no biome feature graph or trustworthy planting surface.
         return generator != null && customSurface == null && surfaceMaterials != null && !biomeIndices.isEmpty()
-                && !interiorTerrain() && (decorationDimensionType == null || !decorationDimensionType.hasCeiling())
+                && (profile.dimension().equals(net.minecraft.world.level.Level.NETHER.identifier())
+                    || !interiorTerrain() && (decorationDimensionType == null || !decorationDimensionType.hasCeiling()))
                 && decorationAccess != null
                 && decorationAccess.registry(net.minecraft.core.registries.Registries.PLACED_FEATURE).isPresent();
     }
@@ -709,6 +710,16 @@ public class ClientTerrainSampler implements AutoCloseable {
             return stepBlocks >= 16 ? sampleForLod(x,z,stepBlocks) : sampleSurface(x,z);
         }
         return samplePreview(x,z);
+    }
+
+    final PredictionPreviewBatch previewBatch() {
+        return getClass() == ClientTerrainSampler.class && customSurface == null && generator != null
+                && biomeSource != null && climate != null && surfaceMaterials != null
+                && surfaceMaterials.reusablePreview() ? new PredictionPreviewBatch(this) : null;
+    }
+
+    final ClientColumnSample batchedPreview(int x, int z, PredictionPreviewBatch batch) {
+        return previewColumn(x, z, batch, false);
     }
 
     public ClientColumnSample samplePreview(int x, int z) {

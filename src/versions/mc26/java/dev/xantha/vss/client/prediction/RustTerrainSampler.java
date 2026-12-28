@@ -16,7 +16,7 @@ import net.minecraft.world.level.block.state.BlockState;
 
 /** Source-built Rust terrain, surface and tint backend. Work runs on prediction builders. */
 final class RustTerrainSampler extends ClientTerrainSampler implements PredictionExteriorGrid, AutoCloseable {
-    @Override boolean supportsFarDecorations() { return !context.interiorTerrain(); }
+    @Override boolean supportsFarDecorations() { return !context.interiorTerrain() || context.supportsFarDecorations(); }
     static final String ALGORITHM = "vanilla-rust-abi6-mc" + net.minecraft.SharedConstants.getCurrentVersion().name() + "-chunk-surface-r5";
     private volatile long world;
     private volatile boolean cancelled;
