@@ -73,17 +73,20 @@ public final class NbtSectionSerializer {
             int cz,
             Optional<CompoundTag> optionalTag) {
         return ColumnFilterPipeline.apply(ColumnFilterPipeline.Context.capture(level),
-                serializeTag(level.registryAccess(), level.getMinY(), level.getHeight(), cx, cz, optionalTag));
+                serializeTag(level.registryAccess(), level.getMinY(), level.getHeight(), cx, cz, optionalTag,
+                        level.dimensionType().hasSkyLight()));
     }
 
     static LoadedColumnData serializeTag(
             RegistryAccess registries, int minY, int height, int cx, int cz,
-            Optional<CompoundTag> optionalTag) {
+            Optional<CompoundTag> optionalTag, boolean requiresSkyLight) {
         if (optionalTag.isEmpty()) {
             return null;
         }
 
         CompoundTag chunkNbt = optionalTag.get();
+        // Some writers omit this flag. Explicitly unfinished light invalidates even existing arrays.
+        if (chunkNbt.contains("isLightOn") && !chunkNbt.getBooleanOr("isLightOn", false)) return null;
         ChunkStatus status = SerializableChunkData.getChunkStatusFromTag(chunkNbt);
         ChunkType type = status == null ? null : status.getChunkType();
         if (type != ChunkType.LEVELCHUNK) {
@@ -107,6 +110,7 @@ public final class NbtSectionSerializer {
         int minSectionY = SectionPos.blockToSectionCoord(minY);
         int maxSectionY = minSectionY + (height >> 4);
         boolean skippedUnserializableSection = false;
+        NbtSkyLightCoverage skyCoverage = requiresSkyLight ? new NbtSkyLightCoverage() : null;
         ArrayList<Integer> includedSectionYs = new ArrayList<>(sections.size());
         ArrayList<Integer> includedSectionLengths = new ArrayList<>(sections.size());
         try {
@@ -136,13 +140,19 @@ public final class NbtSectionSerializer {
                 }
 
                 byte[] blockLight = getByteArray(sectionTag, SerializableChunkData.BLOCK_LIGHT_TAG);
+                if (blockLight.length != 2048 && sectionTag.contains(SerializableChunkData.BLOCK_LIGHT_TAG)) return null;
                 boolean hasBlockLight = blockLight.length == 2048 && hasNonZeroData(blockLight);
-                if (section.section().hasOnlyAir() && !hasBlockLight) {
+                boolean onlyAir = section.section().hasOnlyAir();
+                if (onlyAir && !hasBlockLight) {
                     continue;
                 }
 
                 byte[] skyLight = getByteArray(sectionTag, SerializableChunkData.SKY_LIGHT_TAG);
                 boolean hasSkyLight = skyLight.length == 2048 && hasNonZeroData(skyLight);
+                if (skyCoverage != null && !onlyAir) {
+                    if (skyLight.length != 2048 && sectionTag.contains(SerializableChunkData.SKY_LIGHT_TAG)) return null;
+                    skyCoverage.observe(sectionY, skyLight.length == 2048, hasSkyLight);
+                }
                 int sectionStart = buf.writerIndex();
                 buf.writeByte(sectionY);
                 writeSection(buf, section);
@@ -159,6 +169,7 @@ public final class NbtSectionSerializer {
                 includedSectionYs.add(sectionY);
             }
 
+            if (skyCoverage != null && !skyCoverage.complete()) return null;
             if (includedCount == 0) {
                 return SectionSerializer.emptyColumn(cx, cz,
                         !skippedUnserializableSection);
