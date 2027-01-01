@@ -37,7 +37,7 @@ abstract class PlayerFlightMovementMixin {
 
     // Keep vanilla movement, collision resolution and validation. Only missing cells read as air.
     // The last target is the per-cell visitor inside checkInsideBlocks.
-    @WrapOperation(method = {"move", "getOnPos", "getBlockSpeedFactor", "getBlockStateOnLegacy", "getBlockStateOn", "getInBlockState", "applyEffectsFromBlocks", "doCheckFallDamage",
+    @WrapOperation(method = {"move", "getOnPos", "getBlockSpeedFactor", "getBlockStateOnLegacy", "getBlockStateOn", "applyEffectsFromBlocks", "doCheckFallDamage",
             "lambda$checkInsideBlocks$0"},
             at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;"))
     private BlockState vss$flightBlock(Level level, BlockPos pos, Operation<BlockState> original) {

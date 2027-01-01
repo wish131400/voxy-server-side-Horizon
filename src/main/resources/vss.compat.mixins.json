@@ -13,6 +13,7 @@
     "minecraft.FlightChunkMapMixin",
     "minecraft.PlayerFlightPacketMixin",
     "minecraft.PlayerFlightMovementMixin",
+    "minecraft.PlayerFlightInBlockMixin",
     "minecraft.PlayerFlightTravelMixin",
     "minecraft.ChunkMapEntityTrackingAccessor",
     "minecraft.ConnectionChannelAccessor",
