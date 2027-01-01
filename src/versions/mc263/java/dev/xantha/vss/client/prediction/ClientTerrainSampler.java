@@ -428,6 +428,8 @@ public class ClientTerrainSampler implements AutoCloseable {
     }
 
     /** Floating islands need full columns even when their top is flat or very distant. */
+    boolean providesFullColumns() { return floatingTerrain(); }
+
     boolean floatingTerrain() {
         return profile.dimension().equals(net.minecraft.world.level.Level.END.identifier())
                 && generator != null && customSurface == null;
